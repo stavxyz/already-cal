@@ -3709,11 +3709,15 @@ ${text}</tr>
   var MAX_MARKDOWN_LENGTH = 1e4;
   var MAX_BRACKETS = 300;
   var MAX_OPEN_BRACKETS = 100;
-  var WHOLE_LINK_RE = /\[[^[\]\n]*\]\([^()\s]+\)/g;
+  var WHOLE_LINK_RE = /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+(?: "[^"\n]*")?\)/g;
   var MAX_MARK_CHARS = 1e3;
+  var WHOLE_MARK_RE = /(?:^|[\s(])(\*\*|__|[*_`])[^\s*_~`!<[\]\\](?:[^\n*_~`!<[\]\\]{0,200}[^\s*_~`!<[\]\\])?\1(?=[\s.,:;)]|$)/gm;
   var MAX_QUOTE_LINES = 100;
   var MAX_TABLE_CELLS = 5e3;
-  var MAX_LINE_NESTING = 5;
+  var MAX_OPEN_PARENS = 100;
+  var MAX_ADDRESSES = 300;
+  var LONG_WORD_RE = /[!-~]{1001}/;
+  var MAX_LINE_NESTING = 3;
   var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
   var QUOTE_LINE_RE = new RegExp(
     `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
@@ -3732,54 +3736,90 @@ ${text}</tr>
     return widest > 1 ? widest * lines.length : 0;
   }
   function isCostlyMarkdown(text) {
-    const count = (re) => text.match(re)?.length ?? 0;
-    return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/\[/g) - count(WHOLE_LINK_RE) > MAX_OPEN_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || tableCells(text) > MAX_TABLE_CELLS || NESTED_LINE_RE.test(text);
+    const count = (re, from = text) => from.match(re)?.length ?? 0;
+    const unlinked = text.replace(WHOLE_LINK_RE, "");
+    return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/\[/g, unlinked) > MAX_OPEN_BRACKETS || text.replace(WHOLE_MARK_RE, "").replace(/[^*_~`!]+/g, "").length > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || tableCells(text) > MAX_TABLE_CELLS || count(/\(/g, unlinked.replace(/\([^()]*\)/g, "")) > MAX_OPEN_PARENS || count(/www\.|:\/\/|@/gi) > MAX_ADDRESSES || LONG_WORD_RE.test(text) || NESTED_LINE_RE.test(text);
   }
   function plainSpaces(text) {
-    return text.replace(
-      /[^\S\n]{9,}/g,
-      (run) => " ".repeat(Math.min(run.length, 100))
-    );
+    return text.replace(/\r\n?/g, "\n").replace(/\n\s{50,}/g, "\n\n").replace(/[^\S\n]{9,}/g, (run) => " ".repeat(Math.min(run.length, 100)));
   }
-  var MAX_HTML_ELEMENTS = 5e4;
-  var FORMATTING_TAG_RE = /<(b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/][^>]*>/gi;
-  function dropFormattingAttrs(html2, allowedAttrs) {
-    const end = html2.lastIndexOf(">") + 1;
-    return html2.slice(0, end).replace(
-      FORMATTING_TAG_RE,
-      (tag2, name) => Object.hasOwn(allowedAttrs, name.toLowerCase()) ? tag2 : `<${name}>`
-    ) + html2.slice(end);
+  var MAX_HTML_LENGTH = 5e4;
+  var MAX_HTML_TAGS = 4e3;
+  var MAX_HTML_ELEMENTS = 2e4;
+  var FORMATTING_TAG_RE = /<(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?=[\s/>])/gi;
+  function tagEnd(html2, at) {
+    let quote = "";
+    let named = false;
+    let value = false;
+    let bare = false;
+    for (let i = at; i < html2.length; i++) {
+      const ch = html2[i];
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === ">") {
+        return i + 1;
+      } else if (/[\t\n\f\r ]/.test(ch)) {
+        bare = false;
+      } else if (value) {
+        value = false;
+        named = false;
+        if (ch === '"' || ch === "'") quote = ch;
+        else bare = true;
+      } else if (!bare) {
+        value = ch === "=" && named;
+        named = ch !== "/";
+      }
+    }
+    return html2.length;
   }
   function isCostlyHtml(html2) {
-    const kinds = new Set(
-      html2.match(
-        /<(?:b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?:[\s/][^>]*)?>/gi
-      )
-    );
     const tags = html2.match(/<[a-z/]/gi)?.length ?? 0;
-    return tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS;
+    if (html2.length > MAX_HTML_LENGTH || tags > MAX_HTML_TAGS) return true;
+    const kinds = /* @__PURE__ */ new Set();
+    for (const { 0: open, index } of html2.matchAll(FORMATTING_TAG_RE)) {
+      const at = index + open.length;
+      const end = open.toLowerCase() === "<a" ? at : tagEnd(html2, at);
+      kinds.add(html2.slice(index, end).toLowerCase());
+      if (tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS) return true;
+    }
+    return false;
   }
   function textOfHtml(html2) {
     const lines = stripScriptStyle(html2).replace(/\s+/g, " ").replace(BLOCK_TAG_RE, "\n").replace(TAG_RE2, "");
-    return decodeHtmlEntities(lines).replace(/ *\n[ \n]*/g, "\n").trim();
+    return decodeHtmlEntities(lines).split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
   }
   function escapedText(text) {
     return escapeHtml(text).replace(/\n/g, "<br>");
+  }
+  var RENDER_BUDGET_MS = 1e3;
+  var renderedMs = 0;
+  var resetQueued = false;
+  function spendRenderTime(ms) {
+    renderedMs += ms;
+    if (resetQueued) return;
+    resetQueued = true;
+    setTimeout(() => {
+      renderedMs = 0;
+      resetQueued = false;
+    });
   }
   function renderDescription(text, config) {
     if (!text) return "";
     const format = detectFormat(text);
     if (format === "plain") return escapedText(text);
+    const start = performance.now();
     try {
-      if (format === "html" || !isCostlyMarkdown(text)) {
-        const html2 = dropFormattingAttrs(
-          format === "html" ? text : marked.parse(plainSpaces(text)),
-          config?.sanitization?.allowedAttrs ?? {}
-        );
-        if (!isCostlyHtml(html2)) return sanitizeHtml(html2, config);
+      if (renderedMs < RENDER_BUDGET_MS) {
+        const source = format === "html" ? text : plainSpaces(text);
+        if (format === "html" || !isCostlyMarkdown(source)) {
+          const html2 = format === "html" ? text : marked.parse(source);
+          if (!isCostlyHtml(html2)) return sanitizeHtml(html2, config);
+        }
       }
     } catch (err) {
       console.warn("already-cal: description shown as plain text:", err);
+    } finally {
+      spendRenderTime(performance.now() - start);
     }
     return escapedText(format === "html" ? textOfHtml(text) : text);
   }
@@ -4049,7 +4089,7 @@ ${text}</tr>
     if (data.events) {
       data = {
         ...data,
-        events: data.events.map((event) => enrichEvent(event, config))
+        events: objectsOf(data.events).map((event) => enrichEvent(event, config))
       };
     }
     if (config.eventTransform && data.events) {
@@ -4059,6 +4099,12 @@ ${text}</tr>
       data = { ...data, events: data.events.filter(config.eventFilter) };
     }
     return data;
+  }
+  function objectsOf(list2) {
+    return Array.isArray(list2) ? list2.filter((item) => item && typeof item === "object") : [];
+  }
+  function textOr(value, fallback) {
+    return typeof value === "string" ? value : fallback;
   }
   function isHttpString(value) {
     return typeof value === "string" && value.startsWith("http");
@@ -4094,11 +4140,11 @@ ${text}</tr>
     return null;
   }
   function enrichEvent(event, config) {
-    let description = event.description || "";
+    let description = textOr(event.description, "");
     const isSafeImage = (url) => isSafeImageUrl(url, config);
     let image = isSafeImage(event.image) ? event.image : null;
     let images = Array.isArray(event.images) ? event.images.filter(isSafeImage) : [];
-    let links = Array.isArray(event.links) ? event.links : [];
+    let links = objectsOf(event.links);
     const flags = {};
     for (const field2 of FLAG_FIELDS.values())
       flags[field2] = event[field2] || false;
@@ -4141,7 +4187,7 @@ ${text}</tr>
       description = result.description;
       tokenSet.addAll(result.tokens);
     }
-    let attachments = Array.isArray(event.attachments) ? event.attachments : [];
+    let attachments = objectsOf(event.attachments);
     if (description) {
       const result = extractAttachmentTokens(description, config);
       if (result.tokens.length > 0) {
@@ -4172,7 +4218,7 @@ ${text}</tr>
       attachments = [...attachments, ...tokenAttachments];
     }
     const tagTokens = tokenSet.ofType("tag");
-    const existingTags = event.tags || [];
+    const existingTags = objectsOf(event.tags);
     const tags = [
       ...existingTags,
       ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value }))
@@ -4210,17 +4256,17 @@ ${text}</tr>
     return transformGoogleEvents(data, config);
   }
   function getImagesFromAttachments(attachments) {
-    if (!Array.isArray(attachments)) return [];
-    return attachments.filter((a) => a.mimeType?.startsWith("image/")).map((a) => normalizeImageUrl(a.fileUrl || a.url)).filter(Boolean);
+    return objectsOf(attachments).filter((a) => textOr(a.mimeType, "").startsWith("image/")).map((a) => normalizeImageUrl(textOr(a.fileUrl || a.url, ""))).filter(Boolean);
   }
   function enrichGoogleEvent(item, config) {
     const apiAttachments = [];
     const imageAttachments = [];
-    for (const a of item.attachments || []) {
-      if (a.mimeType?.startsWith("image/")) {
-        imageAttachments.push({ mimeType: a.mimeType, url: a.fileUrl });
+    for (const a of objectsOf(item.attachments)) {
+      const mimeType = textOr(a.mimeType, "");
+      if (mimeType.startsWith("image/")) {
+        imageAttachments.push({ mimeType, url: a.fileUrl });
       } else {
-        const type = deriveTypeFromMimeType(a.mimeType);
+        const type = deriveTypeFromMimeType(mimeType);
         apiAttachments.push({
           label: a.title || labelForType(type),
           url: a.fileUrl,
@@ -4252,7 +4298,7 @@ ${text}</tr>
     );
   }
   function transformGoogleEvents(googleData, config) {
-    const events = (googleData.items || []).map(
+    const events = objectsOf(googleData.items).map(
       (item) => enrichGoogleEvent(item, config)
     );
     return {

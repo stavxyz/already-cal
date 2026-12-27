@@ -3125,7 +3125,7 @@ var QUOTE_LINE_RE = new RegExp(
   "gm"
 );
 var NESTED_LINE_RE = new RegExp(
-  `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+  `^(?![ \\t]*([-*])(?:[ \\t]*\\1){2,}[ \\t]*$)(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
   "m"
 );
 function tableCells(text) {
@@ -3427,6 +3427,10 @@ function objectsOf(list2) {
 function textOr(value, fallback) {
   return typeof value === "string" ? value : fallback;
 }
+var TEXT_FIELDS = ["id", "title", "location", "start", "end"];
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && typeof value.getTime !== "function";
+}
 function isHttpString(value) {
   return typeof value === "string" && value.startsWith("http");
 }
@@ -3460,7 +3464,11 @@ function firstPlainUrl(text) {
   }
   return null;
 }
-function enrichEvent(event, config) {
+function enrichEvent(source, config) {
+  const event = { ...source };
+  for (const field of TEXT_FIELDS) {
+    if (isPlainObject(event[field])) delete event[field];
+  }
   let description = textOr(event.description, "");
   const isSafeImage = (url) => isSafeImageUrl(url, config);
   let image = isSafeImage(event.image) ? event.image : null;
@@ -3539,7 +3547,9 @@ function enrichEvent(event, config) {
     attachments = [...attachments, ...tokenAttachments];
   }
   const tagTokens = tokenSet.ofType("tag");
-  const existingTags = objectsOf(event.tags);
+  const existingTags = (Array.isArray(event.tags) ? event.tags : []).filter(
+    (tag2) => typeof tag2 === "string" || tag2 && typeof tag2 === "object"
+  );
   const tags = [
     ...existingTags,
     ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value }))

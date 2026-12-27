@@ -3724,7 +3724,7 @@ ${text}</tr>
     "gm"
   );
   var NESTED_LINE_RE = new RegExp(
-    `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+    `^(?![ \\t]*([-*])(?:[ \\t]*\\1){2,}[ \\t]*$)(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
     "m"
   );
   function tableCells(text) {
@@ -3773,13 +3773,13 @@ ${text}</tr>
     return html2.length;
   }
   function isCostlyHtml(html2) {
-    const tags = html2.match(/<[a-z/]/gi)?.length ?? 0;
+    const tags = html2.match(/<[a-z/!?]/gi)?.length ?? 0;
     if (html2.length > MAX_HTML_LENGTH || tags > MAX_HTML_TAGS) return true;
     const kinds = /* @__PURE__ */ new Set();
     for (const { 0: open, index } of html2.matchAll(FORMATTING_TAG_RE)) {
       const at = index + open.length;
       const end = open.toLowerCase() === "<a" ? at : tagEnd(html2, at);
-      kinds.add(html2.slice(index, end).toLowerCase());
+      kinds.add(open.toLowerCase() + html2.slice(at, end));
       if (tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS) return true;
     }
     return false;
@@ -4106,6 +4106,10 @@ ${text}</tr>
   function textOr(value, fallback) {
     return typeof value === "string" ? value : fallback;
   }
+  var TEXT_FIELDS = ["id", "title", "location", "start", "end"];
+  function isPlainObject(value) {
+    return value !== null && typeof value === "object" && typeof value.getTime !== "function";
+  }
   function isHttpString(value) {
     return typeof value === "string" && value.startsWith("http");
   }
@@ -4139,7 +4143,11 @@ ${text}</tr>
     }
     return null;
   }
-  function enrichEvent(event, config) {
+  function enrichEvent(source, config) {
+    const event = { ...source };
+    for (const field2 of TEXT_FIELDS) {
+      if (isPlainObject(event[field2])) delete event[field2];
+    }
     let description = textOr(event.description, "");
     const isSafeImage = (url) => isSafeImageUrl(url, config);
     let image = isSafeImage(event.image) ? event.image : null;
@@ -4218,7 +4226,9 @@ ${text}</tr>
       attachments = [...attachments, ...tokenAttachments];
     }
     const tagTokens = tokenSet.ofType("tag");
-    const existingTags = objectsOf(event.tags);
+    const existingTags = (Array.isArray(event.tags) ? event.tags : []).filter(
+      (tag2) => typeof tag2 === "string" || tag2 && typeof tag2 === "object"
+    );
     const tags = [
       ...existingTags,
       ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value }))
@@ -4814,12 +4824,12 @@ ${text}</tr>
     imagePosition: VALID_IMAGE_POSITIONS,
     palette: VALID_PALETTES
   };
-  function isPlainObject(value) {
+  function isPlainObject2(value) {
     return value != null && typeof value === "object" && !Array.isArray(value);
   }
   var themeNames = [];
   function validateBundle(name, bundle) {
-    if (!isPlainObject(bundle)) {
+    if (!isPlainObject2(bundle)) {
       throw new Error(`Theme "${name}": bundle must be a plain object`);
     }
     for (const key of Object.keys(bundle)) {
@@ -4841,7 +4851,7 @@ ${text}</tr>
     }
     for (const section of ["defaults", "constraints"]) {
       if (bundle[section] !== void 0) {
-        if (!isPlainObject(bundle[section])) {
+        if (!isPlainObject2(bundle[section])) {
           throw new Error(`Theme "${name}": ${section} must be a plain object`);
         }
         for (const [key, value] of Object.entries(bundle[section])) {
@@ -4857,7 +4867,7 @@ ${text}</tr>
       }
     }
     if (bundle.overrides !== void 0) {
-      if (!isPlainObject(bundle.overrides)) {
+      if (!isPlainObject2(bundle.overrides)) {
         throw new Error(`Theme "${name}": overrides must be a plain object`);
       }
     }

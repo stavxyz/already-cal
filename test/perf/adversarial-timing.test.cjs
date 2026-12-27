@@ -61,6 +61,10 @@ const INPUTS = {
   '"#already:x:<a href=\'" then one long run': (n) =>
     `#already:x:<a href='${"a".repeat(n - 27)}">x</a>`,
   '"// " comment lines': (n) => repeatTo("// x\n", n),
+  "a long text, then paragraphs filled by a comment": (n) =>
+    `${"a".repeat(n / 2)}${repeatTo("<p>// </p>", n / 2)}`,
+  "a long whitespace run, then paragraphs filled by a comment": (n) =>
+    `x${" ".repeat(n / 2 - 1)}${repeatTo("<p>// </p>", n / 2)}`,
   "Markdown with unclosed links": (n) => `**x** ${repeatTo("[a](", n - 6)}`,
   "Markdown with unclosed image links": (n) =>
     `**x** ${repeatTo("![a](", n - 6)}`,
@@ -129,6 +133,70 @@ describe("adversarial descriptions", () => {
       const times = `${tShort.toFixed(1)} ms at ${SHORT}, ${tLong.toFixed(1)} ms at ${LONG}`;
       assert.ok(tLong < MAX_GROWTH * tShort + NOISE_MS, times);
       assert.ok(tLong < CEILING_MS, times);
+    });
+  }
+});
+
+// These are slow at lengths far below the ones above, so what is checked is
+// the time itself, at the lengths people do write.
+describe("descriptions built to stall the Markdown and HTML parsers", () => {
+  const quotes = (depth, lines, sep) =>
+    Array.from(
+      { length: lines },
+      (_, i) => `${">".repeat(1 + ((lines - i - 1) % depth))}a`,
+    ).join(sep);
+  const SLOW = {
+    "nested quotes": () => quotes(30, 30, "\n"),
+    "quotes within the depth limit": () => quotes(3, 100, "\nb\n"),
+    "list markers and quotes": () => repeatTo("> - > a\nb\n", 1000),
+    "unclosed links": () => repeatTo("[](", 299),
+    "unclosed emphasis": () => repeatTo("*a ", 2990),
+    "open parentheses in a link": () => `![a](${repeatTo("(", 9900)}`,
+    "a run of spaces": () => `![a](${repeatTo(" ", 9900)}b`,
+    "a run of non-breaking spaces": () => `[a](${repeatTo("\u00a0", 9900)}b`,
+    "a table with short rows": () =>
+      `${"a|".repeat(1200)}\n${"-|".repeat(1200)}\n${"a\n".repeat(1200)}`,
+    "a table with old line ends": () =>
+      `a|${"a|".repeat(1100)}\r${"-|".repeat(1101)}\r${"a\r".repeat(2700)}`,
+    "a run of empty lines": () => `[a](${repeatTo(" \n", 9000)}b`,
+    "formatting tags that never end": () => `<p>${repeatTo('<b a="', 9900)}`,
+    "a run of underscores": () => repeatTo("_", 990),
+    "long text of unclosed marks": () => repeatTo("*a [](", 9000),
+  };
+  const LIMIT_MS = 1000;
+  let mod;
+  before(async () => {
+    require("../setup-dom.cjs");
+    mod = await import("../../src/util/description.js");
+    mod.renderDescription("**x** [a](https://example.com)\n\n> b");
+  });
+
+  it(`fifty events with costly descriptions: under ${LIMIT_MS} ms`, () => {
+    const start = performance.now();
+    for (let i = 0; i < 50; i++) {
+      mod.renderDescription(`**${i}** ${repeatTo("![](", 1196)}`);
+      mod.renderDescription(`**${i}** ${repeatTo("![](", 396)}`);
+    }
+    assert.ok(performance.now() - start < LIMIT_MS);
+  });
+
+  for (const [label, make] of Object.entries(SLOW)) {
+    it(`${label}: under ${LIMIT_MS} ms`, async () => {
+      const description = `**x**\n\n${make()}`;
+      for (const run of [
+        () => mod.renderDescription(description),
+        () => mod.plainTextDescription({ description }),
+      ]) {
+        let best = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < MIN_RUNS; i++) {
+          const start = performance.now();
+          run();
+          best = Math.min(best, performance.now() - start);
+          // Without this, the runs after a slow one are cut short.
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+        assert.ok(best < LIMIT_MS, `${best.toFixed(0)} ms`);
+      }
     });
   }
 });

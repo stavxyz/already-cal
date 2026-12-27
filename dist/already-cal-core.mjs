@@ -641,7 +641,7 @@ function classifyUrl(url) {
   const ext = getPathExtension(url);
   if (ext) {
     if (IMAGE_EXTENSIONS.has(ext)) return null;
-    if (EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
+    if (Object.hasOwn(EXTENSION_MAP, ext)) return EXTENSION_MAP[ext];
     return null;
   }
   const driveMatch = url.match(DRIVE_ID_PATTERN);
@@ -759,7 +759,7 @@ function commentAt(text, pos) {
   return m ? commentEnd(text, pos + m[0].length) : -1;
 }
 var BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-var OPENER_AT_END_RE = /<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>\s*$/i;
+var OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
 var CLOSERS = /* @__PURE__ */ new Map();
 function lineBreakAt(text, pos) {
   BREAK_AT_RE.lastIndex = pos;
@@ -776,22 +776,43 @@ function closingTagAt(text, pos, name) {
   const m = re.exec(text);
   return m ? m[0].length : 0;
 }
+var KeptText = class {
+  #pieces = [];
+  // Indexes of the pieces that are not only whitespace.
+  #solid = [];
+  add(piece) {
+    if (piece === "") return;
+    if (/\S/.test(piece)) this.#solid.push(this.#pieces.length);
+    this.#pieces.push(piece);
+  }
+  /** Name of the block-level element whose opening tag, with nothing but
+   *  whitespace after it, ends the text, or null. */
+  openerAtEnd() {
+    const last = this.#pieces[this.#solid.at(-1)];
+    const m = last === void 0 ? null : OPENER_RE.exec(last);
+    if (!m || last.endsWith("/>")) return null;
+    const name = m[1].toLowerCase();
+    return BLOCK_TAGS.has(name) ? name : null;
+  }
+  /** Remove that opening tag and the whitespace after it. */
+  dropOpener() {
+    this.#pieces.length = this.#solid.pop();
+  }
+  toString() {
+    return this.#pieces.join("");
+  }
+};
 function dropEmptyWrappers(out, text, i) {
   for (; ; ) {
-    const lt = out.lastIndexOf("<");
-    if (lt === -1) return { out, i };
-    const m = OPENER_AT_END_RE.exec(out.slice(lt));
-    if (!m || m[0].endsWith("/>")) return { out, i };
-    const name = m[1].toLowerCase();
-    if (!BLOCK_TAGS.has(name)) return { out, i };
-    const closing = closingTagAt(text, i, name);
-    if (!closing) return { out, i };
-    out = out.slice(0, lt);
+    const name = out.openerAtEnd();
+    const closing = name ? closingTagAt(text, i, name) : 0;
+    if (!closing) return i;
+    out.dropOpener();
     i += closing;
   }
 }
 function removeComments(text) {
-  let out = "";
+  const out = new KeptText();
   let i = 0;
   let lineStart = true;
   while (i <= text.length) {
@@ -807,14 +828,14 @@ function removeComments(text) {
     BREAK_RE.lastIndex = i;
     const m = BREAK_RE.exec(text);
     if (!m) {
-      out += text.slice(i);
+      out.add(text.slice(i));
       break;
     }
-    out += text.slice(i, m.index);
+    out.add(text.slice(i, m.index));
     const after = m.index + m[0].length;
     const end = m[0] === "\n" ? -1 : commentAt(text, after);
     if (end === -1) {
-      out += m[0];
+      out.add(m[0]);
       i = after;
       lineStart = true;
       continue;
@@ -828,16 +849,16 @@ function removeComments(text) {
     if (!m[1] && !m[0].endsWith("/>")) {
       const closing = closingTagAt(text, end + taken, m[2]);
       if (closing) {
-        ({ out, i } = dropEmptyWrappers(out, text, end + taken + closing));
+        i = dropEmptyWrappers(out, text, end + taken + closing);
         lineStart = false;
         continue;
       }
     }
-    out += m[0];
+    out.add(m[0]);
     i = end + taken;
     lineStart = taken > 0;
   }
-  return out;
+  return out.toString();
 }
 function stripComments(description) {
   if (!description) return "";
@@ -3024,6 +3045,7 @@ var DEFAULT_RAW_TEXT_ELEMENTS = Object.freeze([
 var RAW_TEXT_ELEMENTS_SET = new Set(DEFAULT_RAW_TEXT_ELEMENTS);
 var HTML_TAG_RE = /<\/?[a-z][a-z0-9]*[\s>]/i;
 var MARKDOWN_RE = /(?:^|\n)#{1,6}\s|(?:^|\n)[-*]\s|\*\*|__|\[[^[\]\n]{1,500}\]\([^[)\n]{1,2000}\)/;
+var URL_SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
 function detectFormat(text) {
   if (!text) return "plain";
   if (HTML_TAG_RE.test(text)) return "html";
@@ -3035,6 +3057,24 @@ function deepFreezeRecord(obj) {
     if (Array.isArray(obj[key])) Object.freeze(obj[key]);
   }
   return Object.freeze(obj);
+}
+function isUrlSchemeAllowed(url, allowedSchemes) {
+  if (url == null) return true;
+  const normalized = url.replace(/^[\x00-\x20]+|[\t\n\r]/g, "");
+  const match = URL_SCHEME_RE.exec(normalized);
+  if (!match) return true;
+  const scheme = match[1].toLowerCase();
+  return allowedSchemes.includes(scheme);
+}
+function isSafeLinkUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes = config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
+  return isUrlSchemeAllowed(url, Array.from(schemes));
+}
+function isSafeImageUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes = config?.sanitization?.allowedUrlSchemes?.img ?? DEFAULT_ALLOWED_URL_SCHEMES.img;
+  return isUrlSchemeAllowed(url, [...schemes, "data", "blob"]);
 }
 var SCRIPT_STYLE_OPEN_RE = /<(script|style)\b[^<>]*>/gi;
 function stripScriptStyle(html2) {
@@ -3067,7 +3107,48 @@ function stripHtml(html2) {
   return stripScriptStyle(html2).replace(BLOCK_TAG_RE, " ").replace(TAG_RE2, "");
 }
 var MARKDOWN_PARSE_LIMIT = 500;
-function markdownToHtmlBounded(text) {
+var MAX_MARKDOWN_LENGTH = 1e4;
+var MAX_BRACKETS = 300;
+var MAX_OPEN_BRACKETS = 100;
+var WHOLE_LINK_RE = /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+(?: "[^"\n]*")?\)/g;
+var MAX_MARK_CHARS = 1e3;
+var WHOLE_MARK_RE = /(?:^|[\s(])(\*\*|__|[*_`])[^\s*_~`!<[\]\\](?:[^\n*_~`!<[\]\\]{0,200}[^\s*_~`!<[\]\\])?\1(?=[\s.,:;)]|$)/gm;
+var MAX_QUOTE_LINES = 100;
+var MAX_TABLE_CELLS = 5e3;
+var MAX_OPEN_PARENS = 100;
+var MAX_ADDRESSES = 300;
+var LONG_WORD_RE = /[!-~]{1001}/;
+var MAX_LINE_NESTING = 3;
+var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
+var QUOTE_LINE_RE = new RegExp(
+  `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
+  "gm"
+);
+var NESTED_LINE_RE = new RegExp(
+  `^(?![ \\t]*([-*])(?:[ \\t]*\\1){2,}[ \\t]*$)(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+  "m"
+);
+function tableCells(text) {
+  const lines = text.split("\n");
+  const widest = lines.reduce(
+    (most, line) => Math.max(most, line.split("|").length),
+    0
+  );
+  return widest > 1 ? widest * lines.length : 0;
+}
+function isCostlyMarkdown(text) {
+  const count = (re, from = text) => from.match(re)?.length ?? 0;
+  const unlinked = text.replace(WHOLE_LINK_RE, "");
+  return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/\[/g, unlinked) > MAX_OPEN_BRACKETS || text.replace(WHOLE_MARK_RE, "").replace(/[^*_~`!]+/g, "").length > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || tableCells(text) > MAX_TABLE_CELLS || count(/\(/g, unlinked.replace(/\([^()]*\)/g, "")) > MAX_OPEN_PARENS || count(/www\.|:\/\/|@/gi) > MAX_ADDRESSES || LONG_WORD_RE.test(text) || NESTED_LINE_RE.test(text);
+}
+function plainSpaces(text) {
+  return text.replace(/\r\n?/g, "\n").replace(/\n\s{50,}/g, "\n\n").replace(/[^\S\n]{9,}/g, (run) => " ".repeat(Math.min(run.length, 100)));
+}
+function markdownToHtmlBounded(source) {
+  const text = plainSpaces(source);
+  if (isCostlyMarkdown(text.slice(0, MARKDOWN_PARSE_LIMIT))) {
+    return escapeNonTagLt(text);
+  }
   if (text.length <= MARKDOWN_PARSE_LIMIT) return marked.parse(text);
   const head = text.slice(0, MARKDOWN_PARSE_LIMIT);
   const newline2 = head.lastIndexOf("\n");
@@ -3235,7 +3316,7 @@ function parseDirective(body) {
   const type = body.slice(0, colonIdx).toLowerCase();
   const value = body.slice(colonIdx + 1);
   if (!value) return null;
-  const platform = DIRECTIVE_PLATFORMS[type];
+  const platform = Object.hasOwn(DIRECTIVE_PLATFORMS, type) ? DIRECTIVE_PLATFORMS[type] : null;
   if (platform) {
     return {
       canonicalId: `${platform.canonicalPrefix}:${value}`,
@@ -3340,6 +3421,16 @@ function stableIndex(key, length) {
 }
 
 // src/data.js
+function objectsOf(list2) {
+  return Array.isArray(list2) ? list2.filter((item) => item && typeof item === "object") : [];
+}
+function textOr(value, fallback) {
+  return typeof value === "string" ? value : fallback;
+}
+var TEXT_FIELDS = ["id", "title", "location", "start", "end"];
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && typeof value.getTime !== "function";
+}
 function isHttpString(value) {
   return typeof value === "string" && value.startsWith("http");
 }
@@ -3373,11 +3464,16 @@ function firstPlainUrl(text) {
   }
   return null;
 }
-function enrichEvent(event, config) {
-  let description = event.description || "";
-  let image = event.image || null;
-  let images = event.images && event.images.length > 0 ? event.images : [];
-  let links = event.links && event.links.length > 0 ? event.links : [];
+function enrichEvent(source, config) {
+  const event = { ...source };
+  for (const field of TEXT_FIELDS) {
+    if (isPlainObject(event[field])) delete event[field];
+  }
+  let description = textOr(event.description, "");
+  const isSafeImage = (url) => isSafeImageUrl(url, config);
+  let image = isSafeImage(event.image) ? event.image : null;
+  let images = Array.isArray(event.images) ? event.images.filter(isSafeImage) : [];
+  let links = objectsOf(event.links);
   const flags = {};
   for (const field of FLAG_FIELDS.values())
     flags[field] = event[field] || false;
@@ -3420,7 +3516,7 @@ function enrichEvent(event, config) {
     description = result.description;
     tokenSet.addAll(result.tokens);
   }
-  let attachments = event.attachments && event.attachments.length > 0 ? event.attachments : [];
+  let attachments = objectsOf(event.attachments);
   if (description) {
     const result = extractAttachmentTokens(description, config);
     if (result.tokens.length > 0) {
@@ -3430,7 +3526,7 @@ function enrichEvent(event, config) {
   }
   const imageTokens = tokenSet.ofType("image");
   if (imageTokens.length > 0 && images.length === 0) {
-    images = imageTokens.map((t) => t.url);
+    images = imageTokens.map((t) => t.url).filter(isSafeImage);
   }
   if (flags.imageShuffle && images.length > 1 && !image) {
     const i = stableIndex(event.id, images.length);
@@ -3451,7 +3547,9 @@ function enrichEvent(event, config) {
     attachments = [...attachments, ...tokenAttachments];
   }
   const tagTokens = tokenSet.ofType("tag");
-  const existingTags = event.tags || [];
+  const existingTags = (Array.isArray(event.tags) ? event.tags : []).filter(
+    (tag2) => typeof tag2 === "string" || tag2 && typeof tag2 === "object"
+  );
   const tags = [
     ...existingTags,
     ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value }))
@@ -3464,6 +3562,7 @@ function enrichEvent(event, config) {
     (t) => t.key === "website" && isHttpString(t.value)
   );
   const website = isHttpString(event.website) ? event.website : existingWebsiteTag ? existingWebsiteTag.value : directiveWebsite ? directiveWebsite.metadata.value : firstPlainUrl(description);
+  const isSafe = (item) => isSafeLinkUrl(item?.url, config);
   const { _imageAttachments, ...rest } = event;
   return {
     ...rest,
@@ -3471,26 +3570,26 @@ function enrichEvent(event, config) {
     descriptionFormat,
     image,
     images,
-    links,
+    links: links.filter(isSafe),
     website,
-    attachments,
+    attachments: attachments.filter(isSafe),
     tags,
     ...flags,
-    htmlLink: event.htmlLink || ""
+    htmlLink: isSafeLinkUrl(event.htmlLink, config) ? event.htmlLink : ""
   };
 }
 function getImagesFromAttachments(attachments) {
-  if (!attachments) return [];
-  return attachments.filter((a) => a.mimeType?.startsWith("image/")).map((a) => normalizeImageUrl(a.fileUrl || a.url)).filter(Boolean);
+  return objectsOf(attachments).filter((a) => textOr(a.mimeType, "").startsWith("image/")).map((a) => normalizeImageUrl(textOr(a.fileUrl || a.url, ""))).filter(Boolean);
 }
 function enrichGoogleEvent(item, config) {
   const apiAttachments = [];
   const imageAttachments = [];
-  for (const a of item.attachments || []) {
-    if (a.mimeType?.startsWith("image/")) {
-      imageAttachments.push({ mimeType: a.mimeType, url: a.fileUrl });
+  for (const a of objectsOf(item.attachments)) {
+    const mimeType = textOr(a.mimeType, "");
+    if (mimeType.startsWith("image/")) {
+      imageAttachments.push({ mimeType, url: a.fileUrl });
     } else {
-      const type = deriveTypeFromMimeType(a.mimeType);
+      const type = deriveTypeFromMimeType(mimeType);
       apiAttachments.push({
         label: a.title || labelForType(type),
         url: a.fileUrl,

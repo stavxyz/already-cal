@@ -264,6 +264,15 @@ describe("enrichEvent — token pipeline deduplication", () => {
     assert.deepStrictEqual(tags[1], { key: "rsvp", value: "https://form.com" });
   });
 
+  it("keeps tags given as strings", async () => {
+    const { enrichEvent } = await import("../src/data.js");
+    const event = { id: "1", tags: ["Outdoor", null, 1, { key: "a" }] };
+    assert.deepStrictEqual(enrichEvent(event, {}).tags, [
+      "Outdoor",
+      { key: "a" },
+    ]);
+  });
+
   it("merges directive tags with pre-populated tags", () => {
     const data = transformGoogleEvents({
       summary: "Test",

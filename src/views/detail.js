@@ -1,6 +1,7 @@
 import { compositeImages } from "../composite.js";
 import { createShareButton } from "../ui/share-button.js";
 import { formatEventWhen } from "../util/dates.js";
+import { encodeOrKeep } from "../util/encode.js";
 import { buildShareUrl } from "../util/share-url.js";
 import { renderEntryBody } from "./detail-entry.js";
 import { renderDetailParts } from "./detail-parts.js";
@@ -20,7 +21,9 @@ function renderGallery(images, altText) {
   imgEl.alt = altText;
   imgEl.setAttribute("loading", "lazy");
   imgEl.onerror = () => {
-    loadedImages = loadedImages.filter((u) => u !== imgEl.src);
+    // Not `imgEl.src`: the browser may spell the URL differently.
+    const failed = loadedImages[current];
+    loadedImages = loadedImages.filter((u) => u !== failed);
     if (loadedImages.length === 0) {
       gallery.closest(".already-detail-image")?.remove();
       return;
@@ -186,7 +189,7 @@ export function renderDetailView(
   if (event.location) {
     const mapsUrl = locationTemplate.replaceAll(
       "{location}",
-      encodeURIComponent(event.location),
+      encodeOrKeep(event.location),
     );
     const locDiv = createElement("div", "already-detail-location");
     const locLink = createElement("a", null, {

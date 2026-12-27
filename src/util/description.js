@@ -280,6 +280,18 @@ export function isSafeLinkUrl(url, config) {
 }
 
 /**
+ * True if `url` may be the source of an image taken from an event's data.
+ * `data:` and `blob:` run nothing in an image, and a host may build its own.
+ */
+export function isSafeImageUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes =
+    config?.sanitization?.allowedUrlSchemes?.img ??
+    DEFAULT_ALLOWED_URL_SCHEMES.img;
+  return isUrlSchemeAllowed(url, [...schemes, "data", "blob"]);
+}
+
+/**
  * Merge author-supplied `rel` tokens with the FORCED_BLANK_REL_TOKENS so
  * `noopener` and `noreferrer` are always present on `<a target="_blank">`
  * regardless of what the author wrote. Whitespace-splits per the HTML
@@ -357,6 +369,13 @@ function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
     ) {
       removeAttribute.call(element, attr.name);
     }
+  }
+
+  // A named target could load the link into one of the host page's frames,
+  // or keep window.opener, so every target but `_self` becomes `_blank`.
+  const target = getAttribute.call(element, "target");
+  if (tag === "a" && target !== null && target.toLowerCase() !== "_self") {
+    setAttribute.call(element, "target", "_blank");
   }
 
   // Defense-in-depth: window.opener leak via target="_blank". Force
@@ -525,6 +544,135 @@ function stripHtml(html) {
  */
 const MARKDOWN_PARSE_LIMIT = 500;
 
+// marked's time grows much faster than the text on these: `[` and `(` that
+// nothing closes, marks such as `*` that close nothing, web and email
+// addresses, words of thousands of characters, tables, whose short rows it
+// fills up to the widest one, quotes, which it parses again for each level and
+// each line, and long runs of spaces or empty lines, which plainSpaces
+// shortens. The limits are well above what a written description holds, except
+// one with a very long text or many dividers of marks, which is then shown as
+// it was typed.
+const MAX_MARKDOWN_LENGTH = 10000;
+const MAX_BRACKETS = 300;
+const MAX_OPEN_BRACKETS = 100;
+const WHOLE_LINK_RE =
+  /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+(?: "[^"\n]*")?\)/g;
+const MAX_MARK_CHARS = 1000;
+// `**text**` and the like, set apart as a word. marked finds the end of each
+// at once, so they do not count as marks.
+const WHOLE_MARK_RE =
+  /(?:^|[\s(])(\*\*|__|[*_`])[^\s*_~`!<[\]\\](?:[^\n*_~`!<[\]\\]{0,200}[^\s*_~`!<[\]\\])?\1(?=[\s.,:;)]|$)/gm;
+const MAX_QUOTE_LINES = 100;
+const MAX_TABLE_CELLS = 5000;
+const MAX_OPEN_PARENS = 100;
+const MAX_ADDRESSES = 300;
+const LONG_WORD_RE = /[!-~]{1001}/;
+const MAX_LINE_NESTING = 3;
+const LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
+const QUOTE_LINE_RE = new RegExp(
+  `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
+  "gm",
+);
+// A divider such as `* * * * *` is not a nested list.
+const NESTED_LINE_RE = new RegExp(
+  `^(?![ \\t]*([-*])(?:[ \\t]*\\1){2,}[ \\t]*$)(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+  "m",
+);
+
+/** Most cells a Markdown table in this text could have. */
+function tableCells(text) {
+  const lines = text.split("\n");
+  const widest = lines.reduce(
+    (most, line) => Math.max(most, line.split("|").length),
+    0,
+  );
+  return widest > 1 ? widest * lines.length : 0;
+}
+
+/** Whether marked could take long enough on this text to stall the page. */
+function isCostlyMarkdown(text) {
+  const count = (re, from = text) => from.match(re)?.length ?? 0;
+  const unlinked = text.replace(WHOLE_LINK_RE, "");
+  return (
+    text.length > MAX_MARKDOWN_LENGTH ||
+    count(/\[/g) > MAX_BRACKETS ||
+    count(/\[/g, unlinked) > MAX_OPEN_BRACKETS ||
+    text.replace(WHOLE_MARK_RE, "").replace(/[^*_~`!]+/g, "").length >
+      MAX_MARK_CHARS ||
+    count(QUOTE_LINE_RE) > MAX_QUOTE_LINES ||
+    tableCells(text) > MAX_TABLE_CELLS ||
+    count(/\(/g, unlinked.replace(/\([^()]*\)/g, "")) > MAX_OPEN_PARENS ||
+    count(/www\.|:\/\/|@/gi) > MAX_ADDRESSES ||
+    LONG_WORD_RE.test(text) ||
+    NESTED_LINE_RE.test(text)
+  );
+}
+
+/** The text with the line ends marked reads it with, long runs of empty lines
+ *  as one, and long runs of spaces within a line as at most 100 plain ones.
+ *  marked's link rule tries every way to split such a run, in two places for
+ *  plain spaces and in three for others, such as non-breaking ones. */
+function plainSpaces(text) {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n\s{50,}/g, "\n\n")
+    .replace(/[^\S\n]{9,}/g, (run) => " ".repeat(Math.min(run.length, 100)));
+}
+
+// An HTML parser opens each formatting element that is still open again after
+// every tag that closed it by mistake, so a small text can become a great many
+// elements. It keeps at most three equal ones of each kind open, and one <a>.
+// It also takes time that grows with the square of the elements open at once
+// and of the attributes in one tag, which the first two limits bound.
+const MAX_HTML_LENGTH = 50000;
+const MAX_HTML_TAGS = 4000;
+const MAX_HTML_ELEMENTS = 20000;
+const FORMATTING_TAG_RE =
+  /<(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?=[\s/>])/gi;
+
+/** Where the tag whose name ends at `at` ends, as an HTML parser reads its
+ *  attributes: a `>` in a quoted value does not end it. */
+function tagEnd(html, at) {
+  let quote = "";
+  let named = false; // an attribute name came before, so `=` starts its value
+  let value = false; // the next character that is not a space starts a value
+  let bare = false; // inside a value without quotes
+  for (let i = at; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === ">") {
+      return i + 1;
+    } else if (/[\t\n\f\r ]/.test(ch)) {
+      bare = false;
+    } else if (value) {
+      value = false;
+      named = false;
+      if (ch === '"' || ch === "'") quote = ch;
+      else bare = true;
+    } else if (!bare) {
+      value = ch === "=" && named;
+      named = ch !== "/";
+    }
+  }
+  return html.length;
+}
+
+/** Whether the HTML could take long enough to parse to stall the page. */
+function isCostlyHtml(html) {
+  const tags = html.match(/<[a-z/!?]/gi)?.length ?? 0;
+  if (html.length > MAX_HTML_LENGTH || tags > MAX_HTML_TAGS) return true;
+  const kinds = new Set();
+  for (const { 0: open, index } of html.matchAll(FORMATTING_TAG_RE)) {
+    const at = index + open.length;
+    const end = open.toLowerCase() === "<a" ? at : tagEnd(html, at);
+    // Only the name: `a=x` and `a=X` make two different elements.
+    kinds.add(open.toLowerCase() + html.slice(at, end));
+    if (tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS) return true;
+  }
+  return false;
+}
+
 /**
  * `marked.parse(text)` for at most the first MARKDOWN_PARSE_LIMIT characters.
  * A longer description is cut at the last newline before the limit if that
@@ -540,7 +688,11 @@ const MARKDOWN_PARSE_LIMIT = 500;
  * as readable text; only its Markdown syntax (such as `**` or `[text](url)`)
  * is left in place.
  */
-function markdownToHtmlBounded(text) {
+function markdownToHtmlBounded(source) {
+  const text = plainSpaces(source);
+  if (isCostlyMarkdown(text.slice(0, MARKDOWN_PARSE_LIMIT))) {
+    return escapeNonTagLt(text);
+  }
   if (text.length <= MARKDOWN_PARSE_LIMIT) return marked.parse(text);
   const head = text.slice(0, MARKDOWN_PARSE_LIMIT);
   const newline = head.lastIndexOf("\n");
@@ -596,16 +748,65 @@ export function plainTextDescription(event) {
   return decodeHtmlEntities(stripped).replace(/\s+/g, " ").trim();
 }
 
-/** Render event description text as sanitized HTML based on auto-detected format. */
+/** The text of HTML with its line breaks, for a description that is not
+ *  rendered. */
+function textOfHtml(html) {
+  const lines = stripScriptStyle(html)
+    .replace(/\s+/g, " ")
+    .replace(BLOCK_TAG_RE, "\n")
+    .replace(TAG_RE, "");
+  return decodeHtmlEntities(lines)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+function escapedText(text) {
+  return escapeHtml(text).replace(/\n/g, "<br>");
+}
+
+// The limits bound one description, and a view may show hundreds. Once those
+// rendered without a pause have taken this long, the rest are shown as plain
+// text until the page has had a turn.
+const RENDER_BUDGET_MS = 1000;
+let renderedMs = 0;
+let resetQueued = false;
+
+function spendRenderTime(ms) {
+  renderedMs += ms;
+  if (resetQueued) return;
+  resetQueued = true;
+  setTimeout(() => {
+    renderedMs = 0;
+    resetQueued = false;
+  });
+}
+
+/**
+ * Render event description text as sanitized HTML based on auto-detected
+ * format. Text that would take too long to parse, or that cannot be parsed,
+ * is shown as plain text. Public API: a custom layout must use this, because
+ * `event.description` itself is not sanitized.
+ */
 export function renderDescription(text, config) {
   if (!text) return "";
   const format = detectFormat(text);
-  switch (format) {
-    case "html":
-      return sanitizeHtml(text, config);
-    case "markdown":
-      return sanitizeHtml(marked.parse(text), config);
-    default:
-      return escapeHtml(text).replace(/\n/g, "<br>");
+  if (format === "plain") return escapedText(text);
+  const start = performance.now();
+  try {
+    if (renderedMs < RENDER_BUDGET_MS) {
+      const source = format === "html" ? text : plainSpaces(text);
+      if (format === "html" || !isCostlyMarkdown(source)) {
+        const html = format === "html" ? text : marked.parse(source);
+        if (!isCostlyHtml(html)) return sanitizeHtml(html, config);
+      }
+    }
+  } catch (err) {
+    // Such as a stack overflow on deeply nested markup.
+    console.warn("already-cal: description shown as plain text:", err);
+  } finally {
+    spendRenderTime(performance.now() - start);
   }
+  return escapedText(format === "html" ? textOfHtml(text) : text);
 }

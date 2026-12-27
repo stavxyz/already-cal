@@ -94,6 +94,10 @@ All extraction stages decode `&amp;` to `&` before pattern matching, since HTML-
 
 5. **Website**: `event.website` is the first of: a pre-set `website` starting with `http`, the `#already:website:` directive, or the first plain `http(s)` URL left in the description after the steps above, with trailing punctuation trimmed. It stays `null` when none exists. The URL is not removed from the description.
 
+Links, attachments, and an `htmlLink` whose URL has a scheme outside [`allowedUrlSchemes.a`](configuration.md#sanitization), such as `javascript:`, are removed.
+
+Event ids must be unique across the whole list: `#event/<id>` opens the first event with that id. If you merge several calendars, prefix each id with its calendar, or an event in one can take over the link of an event in another.
+
 Pre-set values on events take priority over extraction. If an event already has a non-empty `images` array, image extraction from the description is skipped. The same applies to `links` and `website`. This allows pre-loaded data to override what would be extracted from descriptions.
 
 Tokens are deduplicated — a directive and a URL pointing to the same resource produce one entry (e.g., `#already:instagram:foo` and `https://instagram.com/foo` are merged).

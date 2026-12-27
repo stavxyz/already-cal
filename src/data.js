@@ -4,7 +4,11 @@ import {
   labelForType,
 } from "./util/attachments.js";
 import { stripComments } from "./util/comments.js";
-import { detectFormat } from "./util/description.js";
+import {
+  detectFormat,
+  isSafeImageUrl,
+  isSafeLinkUrl,
+} from "./util/description.js";
 import { extractDirectives, FLAG_FIELDS } from "./util/directives.js";
 import { stableIndex } from "./util/hash.js";
 import { extractImageTokens, normalizeImageUrl } from "./util/images.js";
@@ -44,7 +48,7 @@ export async function loadData(config) {
   if (data.events) {
     data = {
       ...data,
-      events: data.events.map((event) => enrichEvent(event, config)),
+      events: objectsOf(data.events).map((event) => enrichEvent(event, config)),
     };
   }
 
@@ -59,6 +63,29 @@ export async function loadData(config) {
   }
 
   return data;
+}
+
+/** The objects of a list. Data from a feed or a host page may hold anything. */
+function objectsOf(list) {
+  return Array.isArray(list)
+    ? list.filter((item) => item && typeof item === "object")
+    : [];
+}
+
+function textOr(value, fallback) {
+  return typeof value === "string" ? value : fallback;
+}
+
+// Views turn these into text, which throws for some objects. A host page may
+// give a Date for `start` and `end`.
+const TEXT_FIELDS = ["id", "title", "location", "start", "end"];
+
+function isPlainObject(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.getTime !== "function"
+  );
 }
 
 function isHttpString(value) {
@@ -111,11 +138,18 @@ function firstPlainUrl(text) {
 }
 
 /** Enrich a raw event: extract directives, images, links, attachments, and tags from description. */
-export function enrichEvent(event, config) {
-  let description = event.description || "";
-  let image = event.image || null;
-  let images = event.images && event.images.length > 0 ? event.images : [];
-  let links = event.links && event.links.length > 0 ? event.links : [];
+export function enrichEvent(source, config) {
+  const event = { ...source };
+  for (const field of TEXT_FIELDS) {
+    if (isPlainObject(event[field])) delete event[field];
+  }
+  let description = textOr(event.description, "");
+  const isSafeImage = (url) => isSafeImageUrl(url, config);
+  let image = isSafeImage(event.image) ? event.image : null;
+  let images = Array.isArray(event.images)
+    ? event.images.filter(isSafeImage)
+    : [];
+  let links = objectsOf(event.links);
   const flags = {};
   for (const field of FLAG_FIELDS.values())
     flags[field] = event[field] || false;
@@ -171,8 +205,7 @@ export function enrichEvent(event, config) {
   }
 
   // Step 4: Extract file attachments from description
-  let attachments =
-    event.attachments && event.attachments.length > 0 ? event.attachments : [];
+  let attachments = objectsOf(event.attachments);
   if (description) {
     const result = extractAttachmentTokens(description, config);
     if (result.tokens.length > 0) {
@@ -184,7 +217,7 @@ export function enrichEvent(event, config) {
   // Build output arrays from token set
   const imageTokens = tokenSet.ofType("image");
   if (imageTokens.length > 0 && images.length === 0) {
-    images = imageTokens.map((t) => t.url);
+    images = imageTokens.map((t) => t.url).filter(isSafeImage);
   }
   // #already:image-shuffle: pick which image leads per occurrence instead of
   // always the first directive. Keyed by the occurrence's own id: the same
@@ -213,7 +246,9 @@ export function enrichEvent(event, config) {
 
   // Build tags from tag tokens, merging with any existing tags
   const tagTokens = tokenSet.ofType("tag");
-  const existingTags = event.tags || [];
+  const existingTags = (Array.isArray(event.tags) ? event.tags : []).filter(
+    (tag) => typeof tag === "string" || (tag && typeof tag === "object"),
+  );
   const tags = [
     ...existingTags,
     ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value })),
@@ -241,6 +276,9 @@ export function enrichEvent(event, config) {
         ? directiveWebsite.metadata.value
         : firstPlainUrl(description);
 
+  // Every consumer, custom layouts included, may put these in an href.
+  const isSafe = (item) => isSafeLinkUrl(item?.url, config);
+
   const { _imageAttachments, ...rest } = event;
   return {
     ...rest,
@@ -248,12 +286,12 @@ export function enrichEvent(event, config) {
     descriptionFormat,
     image,
     images,
-    links,
+    links: links.filter(isSafe),
     website,
-    attachments,
+    attachments: attachments.filter(isSafe),
     tags,
     ...flags,
-    htmlLink: event.htmlLink || "",
+    htmlLink: isSafeLinkUrl(event.htmlLink, config) ? event.htmlLink : "",
   };
 }
 
@@ -273,10 +311,9 @@ async function fetchGoogleCalendar(
 }
 
 function getImagesFromAttachments(attachments) {
-  if (!attachments) return [];
-  return attachments
-    .filter((a) => a.mimeType?.startsWith("image/"))
-    .map((a) => normalizeImageUrl(a.fileUrl || a.url))
+  return objectsOf(attachments)
+    .filter((a) => textOr(a.mimeType, "").startsWith("image/"))
+    .map((a) => normalizeImageUrl(textOr(a.fileUrl || a.url, "")))
     .filter(Boolean);
 }
 
@@ -296,11 +333,12 @@ export function enrichGoogleEvent(item, config) {
   // File attachments get normalized to {label, url, type} schema.
   const apiAttachments = [];
   const imageAttachments = [];
-  for (const a of item.attachments || []) {
-    if (a.mimeType?.startsWith("image/")) {
-      imageAttachments.push({ mimeType: a.mimeType, url: a.fileUrl });
+  for (const a of objectsOf(item.attachments)) {
+    const mimeType = textOr(a.mimeType, "");
+    if (mimeType.startsWith("image/")) {
+      imageAttachments.push({ mimeType, url: a.fileUrl });
     } else {
-      const type = deriveTypeFromMimeType(a.mimeType);
+      const type = deriveTypeFromMimeType(mimeType);
       apiAttachments.push({
         label: a.title || labelForType(type),
         url: a.fileUrl,
@@ -337,7 +375,7 @@ export function enrichGoogleEvent(item, config) {
 
 /** Transform raw Google Calendar API response into already-cal data format. */
 export function transformGoogleEvents(googleData, config) {
-  const events = (googleData.items || []).map((item) =>
+  const events = objectsOf(googleData.items).map((item) =>
     enrichGoogleEvent(item, config),
   );
 

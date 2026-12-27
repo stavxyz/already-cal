@@ -259,7 +259,7 @@ All extractors decode `&amp;` → `&` before matching (Google Calendar HTML-enco
 
 ### PostMessage API
 
-`window.addEventListener("message", handler)` listens for `{ type: "already:config", config: {...} }` messages. Delegates to `instance.setConfig()`. Messages without the `"already:config"` type, or with non-object config, are silently ignored. The origin is not checked — accepted config keys are purely presentational.
+`window.addEventListener("message", handler)` listens for `{ type: "already:config", config: {...} }` messages. Delegates to `instance.setConfig()`. Messages without the `"already:config"` type, or with non-object config, are silently ignored. So are messages from any window but the embedding page (`window.parent`) or the page itself. The origin is not checked, because any site may embed the widget.
 
 ### Destroy
 

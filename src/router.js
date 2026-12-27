@@ -1,6 +1,7 @@
+import { encodeOrKeep } from "./util/encode.js";
 import { EVENT_PATH_RE } from "./util/event-path.js";
 
-const VALID_VIEWS = ["month", "week", "day", "grid", "list"];
+export const VALID_VIEWS = ["month", "week", "day", "grid", "list"];
 
 function storageKey(config) {
   const prefix = config?.storageKeyPrefix || "already";
@@ -18,18 +19,6 @@ function decodeHashId(text) {
     return decodeURIComponent(text);
   } catch {
     return text;
-  }
-}
-
-/**
- * The id as eventHref writes it into the hash. An id with a lone surrogate
- * cannot be encoded; it goes in as it is rather than taking the render down.
- */
-function encodeHashId(id) {
-  try {
-    return encodeURIComponent(id);
-  } catch {
-    return id;
   }
 }
 
@@ -83,6 +72,24 @@ export function parseHash() {
   return routeFromHash(hash) ?? routeFromPath();
 }
 
+// A browser that blocks a site's storage, or a sandboxed frame, throws on any
+// use of localStorage. The view is then not remembered.
+function readSaved(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function save(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Not remembered.
+  }
+}
+
 /** Determine the initial view from config, URL, or localStorage. */
 export function getInitialView(defaultView, enabledViews, config) {
   // Priority: initialEvent > hash/path > localStorage > config default
@@ -94,7 +101,7 @@ export function getInitialView(defaultView, enabledViews, config) {
   if (fromHash) return fromHash;
 
   const key = storageKey(config);
-  const saved = localStorage.getItem(key);
+  const saved = readSaved(key);
   if (saved && enabledViews.includes(saved)) {
     return { view: saved };
   }
@@ -106,7 +113,7 @@ export function getInitialView(defaultView, enabledViews, config) {
 export function setView(view, config) {
   window.location.hash = view;
   const key = storageKey(config);
-  localStorage.setItem(key, view);
+  save(key, view);
 }
 
 /**
@@ -119,7 +126,7 @@ export function setView(view, config) {
 export function setDayView(dateStr, config) {
   window.location.hash = `day/${dateStr}`;
   const key = storageKey(config);
-  localStorage.setItem(key, "day");
+  save(key, "day");
 }
 
 /**
@@ -138,7 +145,7 @@ export function setDayView(dateStr, config) {
 export function eventHref(entry) {
   const id = entry?.id || entry?.parentId;
   if (!id) return null;
-  const fragment = `#event/${encodeHashId(id)}`;
+  const fragment = `#event/${encodeOrKeep(id)}`;
   // A relative fragment is the right href on almost every page: the browser
   // resolves it against the page's current URL each time it is used, so it
   // cannot go stale when a host changes the path or the query. A <base href>

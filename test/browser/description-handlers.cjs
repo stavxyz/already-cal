@@ -7,7 +7,8 @@
  * Usage: node test/browser/description-handlers.cjs <playwright package dir>
  *
  * Playwright is not a dependency of this package. Install it and its browsers
- * anywhere, and pass the path of its folder in node_modules.
+ * anywhere, and pass the path of its folder in node_modules. CHROMIUM_PATH
+ * names a Chromium to use in place of Playwright's own.
  */
 const fs = require("node:fs");
 const http = require("node:http");
@@ -89,7 +90,9 @@ async function render(description) {
 }
 
 async function check(name, url) {
-  const browser = await playwright[name].launch();
+  const browser = await playwright[name].launch({
+    executablePath: name === "chromium" ? process.env.CHROMIUM_PATH : undefined,
+  });
   const failures = [];
   try {
     for (const description of DESCRIPTIONS) {

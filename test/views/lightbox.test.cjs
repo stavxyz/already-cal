@@ -239,6 +239,20 @@ describe("openLightbox", () => {
     );
   });
 
+  it("is not closed by an image of an earlier lightbox that fails late", () => {
+    openLightbox(["https://a.com/1.jpg"], 0, "Alt");
+    const late = document.querySelector(".already-lightbox-img");
+    document.querySelector(".already-lightbox-close").click();
+    openLightbox(["https://a.com/2.jpg"], 0, "Alt");
+    late.onerror();
+    assert.strictEqual(document.body.style.overflow, "hidden");
+    openLightbox(["https://a.com/3.jpg"], 0, "Alt");
+    assert.strictEqual(
+      document.querySelectorAll(".already-lightbox").length,
+      1,
+    );
+  });
+
   it("does nothing when called with empty array", () => {
     openLightbox([], 0, "Alt");
     assert.strictEqual(document.querySelector(".already-lightbox"), null);

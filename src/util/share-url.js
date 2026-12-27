@@ -1,3 +1,4 @@
+import { encodeOrKeep } from "./encode.js";
 import { EVENT_PATH_RE } from "./event-path.js";
 import { trimTrailingSlashes } from "./tokens.js";
 
@@ -24,7 +25,7 @@ import { trimTrailingSlashes } from "./tokens.js";
 export function buildShareUrl(base, target) {
   const normalized = normalizeBase(base);
   if (target.kind === "event") {
-    return `${normalized}/event/${encodeURIComponent(target.eventId)}`;
+    return `${normalized}/event/${encodeOrKeep(target.eventId)}`;
   }
   return target.view ? `${normalized}#${target.view}` : normalized;
 }

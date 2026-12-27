@@ -34,8 +34,8 @@ function createInitedInstance() {
   return { instance, container };
 }
 
-function dispatchMessage(data) {
-  const event = new window.MessageEvent("message", { data });
+function dispatchMessage(data, source = window.parent) {
+  const event = new window.MessageEvent("message", { data, source });
   window.dispatchEvent(event);
 }
 
@@ -49,6 +49,44 @@ describe("postMessage listener", () => {
       config: { theme: { palette: "dark" } },
     });
     assert.strictEqual(container.dataset.palette, "dark");
+  });
+
+  it("accepts the page's own message when the page is itself in a frame", async () => {
+    const { container } = createInitedInstance();
+    await new Promise((r) => setTimeout(r, 10));
+    const parent = Object.getOwnPropertyDescriptor(window, "parent");
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: frame.contentWindow,
+    });
+    try {
+      dispatchMessage(
+        { type: "already:config", config: { theme: { palette: "dark" } } },
+        window,
+      );
+    } finally {
+      Object.defineProperty(window, "parent", parent);
+      frame.remove();
+    }
+    assert.strictEqual(container.dataset.palette, "dark");
+  });
+
+  it("ignores a message that is not from the embedding page", async () => {
+    const { container } = createInitedInstance();
+    await new Promise((r) => setTimeout(r, 10));
+    const before = container.dataset.palette;
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    for (const source of [frame.contentWindow, null]) {
+      dispatchMessage(
+        { type: "already:config", config: { theme: { palette: "dark" } } },
+        source,
+      );
+      assert.strictEqual(container.dataset.palette, before);
+    }
+    frame.remove();
   });
 
   it("updates layout on valid message", async () => {

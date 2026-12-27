@@ -28,8 +28,10 @@ var Already = (() => {
     THEMES: () => THEMES,
     _instance: () => _instance,
     init: () => init,
+    isSafeLinkUrl: () => isSafeLinkUrl,
     registerLayout: () => registerLayout,
     registerTheme: () => registerTheme,
+    renderDescription: () => renderDescription,
     rsvpViaFetch: () => rsvpViaFetch,
     setConfig: () => setConfig
   });
@@ -532,6 +534,53 @@ var Already = (() => {
     trade: "\u2122",
     deg: "\xB0"
   });
+  var ENTITY_RE = /&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi;
+  var WIN1252_C1_REPLACEMENTS = /* @__PURE__ */ new Map([
+    [128, 8364],
+    [130, 8218],
+    [131, 402],
+    [132, 8222],
+    [133, 8230],
+    [134, 8224],
+    [135, 8225],
+    [136, 710],
+    [137, 8240],
+    [138, 352],
+    [139, 8249],
+    [140, 338],
+    [142, 381],
+    [145, 8216],
+    [146, 8217],
+    [147, 8220],
+    [148, 8221],
+    [149, 8226],
+    [150, 8211],
+    [151, 8212],
+    [152, 732],
+    [153, 8482],
+    [154, 353],
+    [155, 8250],
+    [156, 339],
+    [158, 382],
+    [159, 376]
+  ]);
+  function decodeHtmlEntities(text) {
+    if (!text) return text;
+    return text.replace(ENTITY_RE, (match, body) => {
+      if (body[0] === "#") {
+        const isHex = body[1]?.toLowerCase() === "x";
+        const codePoint = isHex ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+        if (!Number.isInteger(codePoint) || codePoint === 0 || codePoint > 1114111 || codePoint >= 55296 && codePoint <= 57343) {
+          return "\uFFFD";
+        }
+        return String.fromCodePoint(
+          WIN1252_C1_REPLACEMENTS.get(codePoint) ?? codePoint
+        );
+      }
+      const decoded = NAMED_ENTITIES[body];
+      return decoded === void 0 ? match : decoded;
+    });
+  }
 
   // src/util/sanitize.js
   var ESC_MAP = {
@@ -1088,7 +1137,7 @@ var Already = (() => {
     const ext = getPathExtension(url);
     if (ext) {
       if (IMAGE_EXTENSIONS.has(ext)) return null;
-      if (EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
+      if (Object.hasOwn(EXTENSION_MAP, ext)) return EXTENSION_MAP[ext];
       return null;
     }
     const driveMatch = url.match(DRIVE_ID_PATTERN);
@@ -1206,7 +1255,7 @@ var Already = (() => {
     return m ? commentEnd(text, pos + m[0].length) : -1;
   }
   var BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-  var OPENER_AT_END_RE = /<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>\s*$/i;
+  var OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
   var CLOSERS = /* @__PURE__ */ new Map();
   function lineBreakAt(text, pos) {
     BREAK_AT_RE.lastIndex = pos;
@@ -1223,22 +1272,43 @@ var Already = (() => {
     const m = re.exec(text);
     return m ? m[0].length : 0;
   }
+  var KeptText = class {
+    #pieces = [];
+    // Indexes of the pieces that are not only whitespace.
+    #solid = [];
+    add(piece) {
+      if (piece === "") return;
+      if (/\S/.test(piece)) this.#solid.push(this.#pieces.length);
+      this.#pieces.push(piece);
+    }
+    /** Name of the block-level element whose opening tag, with nothing but
+     *  whitespace after it, ends the text, or null. */
+    openerAtEnd() {
+      const last = this.#pieces[this.#solid.at(-1)];
+      const m = last === void 0 ? null : OPENER_RE.exec(last);
+      if (!m || last.endsWith("/>")) return null;
+      const name = m[1].toLowerCase();
+      return BLOCK_TAGS.has(name) ? name : null;
+    }
+    /** Remove that opening tag and the whitespace after it. */
+    dropOpener() {
+      this.#pieces.length = this.#solid.pop();
+    }
+    toString() {
+      return this.#pieces.join("");
+    }
+  };
   function dropEmptyWrappers(out, text, i) {
     for (; ; ) {
-      const lt = out.lastIndexOf("<");
-      if (lt === -1) return { out, i };
-      const m = OPENER_AT_END_RE.exec(out.slice(lt));
-      if (!m || m[0].endsWith("/>")) return { out, i };
-      const name = m[1].toLowerCase();
-      if (!BLOCK_TAGS.has(name)) return { out, i };
-      const closing = closingTagAt(text, i, name);
-      if (!closing) return { out, i };
-      out = out.slice(0, lt);
+      const name = out.openerAtEnd();
+      const closing = name ? closingTagAt(text, i, name) : 0;
+      if (!closing) return i;
+      out.dropOpener();
       i += closing;
     }
   }
   function removeComments(text) {
-    let out = "";
+    const out = new KeptText();
     let i = 0;
     let lineStart = true;
     while (i <= text.length) {
@@ -1254,14 +1324,14 @@ var Already = (() => {
       BREAK_RE.lastIndex = i;
       const m = BREAK_RE.exec(text);
       if (!m) {
-        out += text.slice(i);
+        out.add(text.slice(i));
         break;
       }
-      out += text.slice(i, m.index);
+      out.add(text.slice(i, m.index));
       const after = m.index + m[0].length;
       const end = m[0] === "\n" ? -1 : commentAt(text, after);
       if (end === -1) {
-        out += m[0];
+        out.add(m[0]);
         i = after;
         lineStart = true;
         continue;
@@ -1275,16 +1345,16 @@ var Already = (() => {
       if (!m[1] && !m[0].endsWith("/>")) {
         const closing = closingTagAt(text, end + taken, m[2]);
         if (closing) {
-          ({ out, i } = dropEmptyWrappers(out, text, end + taken + closing));
+          i = dropEmptyWrappers(out, text, end + taken + closing);
           lineStart = false;
           continue;
         }
       }
-      out += m[0];
+      out.add(m[0]);
       i = end + taken;
       lineStart = taken > 0;
     }
-    return out;
+    return out.toString();
   }
   function stripComments(description) {
     if (!description) return "";
@@ -3527,6 +3597,11 @@ ${text}</tr>
     const schemes = config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
     return isUrlSchemeAllowed(url, Array.from(schemes));
   }
+  function isSafeImageUrl(url, config) {
+    if (typeof url !== "string" || url === "") return false;
+    const schemes = config?.sanitization?.allowedUrlSchemes?.img ?? DEFAULT_ALLOWED_URL_SCHEMES.img;
+    return isUrlSchemeAllowed(url, [...schemes, "data", "blob"]);
+  }
   function mergeRelTokens(existing) {
     const seen = /* @__PURE__ */ new Set();
     const tokens = [];
@@ -3561,6 +3636,10 @@ ${text}</tr>
       if (schemes && (tag2 === "a" && attr.name === "href" || tag2 === "img" && attr.name === "src") && !isUrlSchemeAllowed(attr.value, schemes)) {
         removeAttribute.call(element, attr.name);
       }
+    }
+    const target = getAttribute.call(element, "target");
+    if (tag2 === "a" && target !== null && target.toLowerCase() !== "_self") {
+      setAttribute.call(element, "target", "_blank");
     }
     if (tag2 === "a" && (getAttribute.call(element, "target") || "").toLowerCase() === "_blank") {
       setAttribute.call(
@@ -3600,17 +3679,149 @@ ${text}</tr>
       child = next;
     }
   }
+  var SCRIPT_STYLE_OPEN_RE = /<(script|style)\b[^<>]*>/gi;
+  function stripScriptStyle(html2) {
+    const lower = html2.toLowerCase();
+    let out = "";
+    let cursor = 0;
+    SCRIPT_STYLE_OPEN_RE.lastIndex = 0;
+    let match = SCRIPT_STYLE_OPEN_RE.exec(html2);
+    while (match !== null) {
+      const name = match[1].toLowerCase();
+      const openEnd = SCRIPT_STYLE_OPEN_RE.lastIndex;
+      const closerIdx = lower.indexOf(`</${name}`, openEnd);
+      if (closerIdx === -1) {
+        out += html2.slice(cursor, match.index);
+        cursor = html2.length;
+        break;
+      }
+      const closeTagEnd = html2.indexOf(">", closerIdx);
+      const afterClose = closeTagEnd === -1 ? html2.length : closeTagEnd + 1;
+      out += html2.slice(cursor, match.index);
+      cursor = afterClose;
+      SCRIPT_STYLE_OPEN_RE.lastIndex = cursor;
+      match = SCRIPT_STYLE_OPEN_RE.exec(html2);
+    }
+    return out + html2.slice(cursor);
+  }
+  var BLOCK_TAG_RE = /<\/?(?:br|p|div|li|ul|ol|tr|td|h[1-6]|blockquote|hr)\b[^<>]*>/gi;
+  var TAG_RE2 = /<[^<>]*>/g;
+  var MAX_MARKDOWN_LENGTH = 1e4;
+  var MAX_BRACKETS = 300;
+  var MAX_OPEN_BRACKETS = 100;
+  var WHOLE_LINK_RE = /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+(?: "[^"\n]*")?\)/g;
+  var MAX_MARK_CHARS = 1e3;
+  var WHOLE_MARK_RE = /(?:^|[\s(])(\*\*|__|[*_`])[^\s*_~`!<[\]\\](?:[^\n*_~`!<[\]\\]{0,200}[^\s*_~`!<[\]\\])?\1(?=[\s.,:;)]|$)/gm;
+  var MAX_QUOTE_LINES = 100;
+  var MAX_TABLE_CELLS = 5e3;
+  var MAX_OPEN_PARENS = 100;
+  var MAX_ADDRESSES = 300;
+  var LONG_WORD_RE = /[!-~]{1001}/;
+  var MAX_LINE_NESTING = 3;
+  var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
+  var QUOTE_LINE_RE = new RegExp(
+    `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
+    "gm"
+  );
+  var NESTED_LINE_RE = new RegExp(
+    `^(?![ \\t]*([-*])(?:[ \\t]*\\1){2,}[ \\t]*$)(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+    "m"
+  );
+  function tableCells(text) {
+    const lines = text.split("\n");
+    const widest = lines.reduce(
+      (most, line) => Math.max(most, line.split("|").length),
+      0
+    );
+    return widest > 1 ? widest * lines.length : 0;
+  }
+  function isCostlyMarkdown(text) {
+    const count = (re, from = text) => from.match(re)?.length ?? 0;
+    const unlinked = text.replace(WHOLE_LINK_RE, "");
+    return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/\[/g, unlinked) > MAX_OPEN_BRACKETS || text.replace(WHOLE_MARK_RE, "").replace(/[^*_~`!]+/g, "").length > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || tableCells(text) > MAX_TABLE_CELLS || count(/\(/g, unlinked.replace(/\([^()]*\)/g, "")) > MAX_OPEN_PARENS || count(/www\.|:\/\/|@/gi) > MAX_ADDRESSES || LONG_WORD_RE.test(text) || NESTED_LINE_RE.test(text);
+  }
+  function plainSpaces(text) {
+    return text.replace(/\r\n?/g, "\n").replace(/\n\s{50,}/g, "\n\n").replace(/[^\S\n]{9,}/g, (run) => " ".repeat(Math.min(run.length, 100)));
+  }
+  var MAX_HTML_LENGTH = 5e4;
+  var MAX_HTML_TAGS = 4e3;
+  var MAX_HTML_ELEMENTS = 2e4;
+  var FORMATTING_TAG_RE = /<(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?=[\s/>])/gi;
+  function tagEnd(html2, at) {
+    let quote = "";
+    let named = false;
+    let value = false;
+    let bare = false;
+    for (let i = at; i < html2.length; i++) {
+      const ch = html2[i];
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === ">") {
+        return i + 1;
+      } else if (/[\t\n\f\r ]/.test(ch)) {
+        bare = false;
+      } else if (value) {
+        value = false;
+        named = false;
+        if (ch === '"' || ch === "'") quote = ch;
+        else bare = true;
+      } else if (!bare) {
+        value = ch === "=" && named;
+        named = ch !== "/";
+      }
+    }
+    return html2.length;
+  }
+  function isCostlyHtml(html2) {
+    const tags = html2.match(/<[a-z/!?]/gi)?.length ?? 0;
+    if (html2.length > MAX_HTML_LENGTH || tags > MAX_HTML_TAGS) return true;
+    const kinds = /* @__PURE__ */ new Set();
+    for (const { 0: open, index } of html2.matchAll(FORMATTING_TAG_RE)) {
+      const at = index + open.length;
+      const end = open.toLowerCase() === "<a" ? at : tagEnd(html2, at);
+      kinds.add(open.toLowerCase() + html2.slice(at, end));
+      if (tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS) return true;
+    }
+    return false;
+  }
+  function textOfHtml(html2) {
+    const lines = stripScriptStyle(html2).replace(/\s+/g, " ").replace(BLOCK_TAG_RE, "\n").replace(TAG_RE2, "");
+    return decodeHtmlEntities(lines).split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
+  }
+  function escapedText(text) {
+    return escapeHtml(text).replace(/\n/g, "<br>");
+  }
+  var RENDER_BUDGET_MS = 1e3;
+  var renderedMs = 0;
+  var resetQueued = false;
+  function spendRenderTime(ms) {
+    renderedMs += ms;
+    if (resetQueued) return;
+    resetQueued = true;
+    setTimeout(() => {
+      renderedMs = 0;
+      resetQueued = false;
+    });
+  }
   function renderDescription(text, config) {
     if (!text) return "";
     const format = detectFormat(text);
-    switch (format) {
-      case "html":
-        return sanitizeHtml(text, config);
-      case "markdown":
-        return sanitizeHtml(marked.parse(text), config);
-      default:
-        return escapeHtml(text).replace(/\n/g, "<br>");
+    if (format === "plain") return escapedText(text);
+    const start = performance.now();
+    try {
+      if (renderedMs < RENDER_BUDGET_MS) {
+        const source = format === "html" ? text : plainSpaces(text);
+        if (format === "html" || !isCostlyMarkdown(source)) {
+          const html2 = format === "html" ? text : marked.parse(source);
+          if (!isCostlyHtml(html2)) return sanitizeHtml(html2, config);
+        }
+      }
+    } catch (err) {
+      console.warn("already-cal: description shown as plain text:", err);
+    } finally {
+      spendRenderTime(performance.now() - start);
     }
+    return escapedText(format === "html" ? textOfHtml(text) : text);
   }
 
   // src/util/directives.js
@@ -3751,7 +3962,7 @@ ${text}</tr>
     const type = body.slice(0, colonIdx).toLowerCase();
     const value = body.slice(colonIdx + 1);
     if (!value) return null;
-    const platform = DIRECTIVE_PLATFORMS[type];
+    const platform = Object.hasOwn(DIRECTIVE_PLATFORMS, type) ? DIRECTIVE_PLATFORMS[type] : null;
     if (platform) {
       return {
         canonicalId: `${platform.canonicalPrefix}:${value}`,
@@ -3878,7 +4089,7 @@ ${text}</tr>
     if (data.events) {
       data = {
         ...data,
-        events: data.events.map((event) => enrichEvent(event, config))
+        events: objectsOf(data.events).map((event) => enrichEvent(event, config))
       };
     }
     if (config.eventTransform && data.events) {
@@ -3888,6 +4099,16 @@ ${text}</tr>
       data = { ...data, events: data.events.filter(config.eventFilter) };
     }
     return data;
+  }
+  function objectsOf(list2) {
+    return Array.isArray(list2) ? list2.filter((item) => item && typeof item === "object") : [];
+  }
+  function textOr(value, fallback) {
+    return typeof value === "string" ? value : fallback;
+  }
+  var TEXT_FIELDS = ["id", "title", "location", "start", "end"];
+  function isPlainObject(value) {
+    return value !== null && typeof value === "object" && typeof value.getTime !== "function";
   }
   function isHttpString(value) {
     return typeof value === "string" && value.startsWith("http");
@@ -3922,11 +4143,16 @@ ${text}</tr>
     }
     return null;
   }
-  function enrichEvent(event, config) {
-    let description = event.description || "";
-    let image = event.image || null;
-    let images = event.images && event.images.length > 0 ? event.images : [];
-    let links = event.links && event.links.length > 0 ? event.links : [];
+  function enrichEvent(source, config) {
+    const event = { ...source };
+    for (const field2 of TEXT_FIELDS) {
+      if (isPlainObject(event[field2])) delete event[field2];
+    }
+    let description = textOr(event.description, "");
+    const isSafeImage = (url) => isSafeImageUrl(url, config);
+    let image = isSafeImage(event.image) ? event.image : null;
+    let images = Array.isArray(event.images) ? event.images.filter(isSafeImage) : [];
+    let links = objectsOf(event.links);
     const flags = {};
     for (const field2 of FLAG_FIELDS.values())
       flags[field2] = event[field2] || false;
@@ -3969,7 +4195,7 @@ ${text}</tr>
       description = result.description;
       tokenSet.addAll(result.tokens);
     }
-    let attachments = event.attachments && event.attachments.length > 0 ? event.attachments : [];
+    let attachments = objectsOf(event.attachments);
     if (description) {
       const result = extractAttachmentTokens(description, config);
       if (result.tokens.length > 0) {
@@ -3979,7 +4205,7 @@ ${text}</tr>
     }
     const imageTokens = tokenSet.ofType("image");
     if (imageTokens.length > 0 && images.length === 0) {
-      images = imageTokens.map((t) => t.url);
+      images = imageTokens.map((t) => t.url).filter(isSafeImage);
     }
     if (flags.imageShuffle && images.length > 1 && !image) {
       const i = stableIndex(event.id, images.length);
@@ -4000,7 +4226,9 @@ ${text}</tr>
       attachments = [...attachments, ...tokenAttachments];
     }
     const tagTokens = tokenSet.ofType("tag");
-    const existingTags = event.tags || [];
+    const existingTags = (Array.isArray(event.tags) ? event.tags : []).filter(
+      (tag2) => typeof tag2 === "string" || tag2 && typeof tag2 === "object"
+    );
     const tags = [
       ...existingTags,
       ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value }))
@@ -4013,6 +4241,7 @@ ${text}</tr>
       (t) => t.key === "website" && isHttpString(t.value)
     );
     const website = isHttpString(event.website) ? event.website : existingWebsiteTag ? existingWebsiteTag.value : directiveWebsite ? directiveWebsite.metadata.value : firstPlainUrl(description);
+    const isSafe = (item) => isSafeLinkUrl(item?.url, config);
     const { _imageAttachments, ...rest } = event;
     return {
       ...rest,
@@ -4020,12 +4249,12 @@ ${text}</tr>
       descriptionFormat,
       image,
       images,
-      links,
+      links: links.filter(isSafe),
       website,
-      attachments,
+      attachments: attachments.filter(isSafe),
       tags,
       ...flags,
-      htmlLink: event.htmlLink || ""
+      htmlLink: isSafeLinkUrl(event.htmlLink, config) ? event.htmlLink : ""
     };
   }
   async function fetchGoogleCalendar({ apiKey, calendarId, maxResults = 50 }, config) {
@@ -4037,17 +4266,17 @@ ${text}</tr>
     return transformGoogleEvents(data, config);
   }
   function getImagesFromAttachments(attachments) {
-    if (!attachments) return [];
-    return attachments.filter((a) => a.mimeType?.startsWith("image/")).map((a) => normalizeImageUrl(a.fileUrl || a.url)).filter(Boolean);
+    return objectsOf(attachments).filter((a) => textOr(a.mimeType, "").startsWith("image/")).map((a) => normalizeImageUrl(textOr(a.fileUrl || a.url, ""))).filter(Boolean);
   }
   function enrichGoogleEvent(item, config) {
     const apiAttachments = [];
     const imageAttachments = [];
-    for (const a of item.attachments || []) {
-      if (a.mimeType?.startsWith("image/")) {
-        imageAttachments.push({ mimeType: a.mimeType, url: a.fileUrl });
+    for (const a of objectsOf(item.attachments)) {
+      const mimeType = textOr(a.mimeType, "");
+      if (mimeType.startsWith("image/")) {
+        imageAttachments.push({ mimeType, url: a.fileUrl });
       } else {
-        const type = deriveTypeFromMimeType(a.mimeType);
+        const type = deriveTypeFromMimeType(mimeType);
         apiAttachments.push({
           label: a.title || labelForType(type),
           url: a.fileUrl,
@@ -4079,7 +4308,7 @@ ${text}</tr>
     );
   }
   function transformGoogleEvents(googleData, config) {
-    const events = (googleData.items || []).map(
+    const events = objectsOf(googleData.items).map(
       (item) => enrichGoogleEvent(item, config)
     );
     return {
@@ -4155,6 +4384,15 @@ ${text}</tr>
     }
   }
 
+  // src/util/encode.js
+  function encodeOrKeep(text) {
+    try {
+      return encodeURIComponent(text);
+    } catch {
+      return text;
+    }
+  }
+
   // src/util/event-path.js
   var EVENT_PATH_RE = /\/event\/([^/]+)\/?$/;
 
@@ -4169,13 +4407,6 @@ ${text}</tr>
       return decodeURIComponent(text);
     } catch {
       return text;
-    }
-  }
-  function encodeHashId(id) {
-    try {
-      return encodeURIComponent(id);
-    } catch {
-      return id;
     }
   }
   function routeFromHash(hash) {
@@ -4203,6 +4434,19 @@ ${text}</tr>
     const hash = window.location.hash.slice(1);
     return routeFromHash(hash) ?? routeFromPath();
   }
+  function readSaved(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function save(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+    }
+  }
   function getInitialView(defaultView, enabledViews, config) {
     if (config?.initialEvent) {
       return { view: "detail", eventId: config.initialEvent };
@@ -4210,7 +4454,7 @@ ${text}</tr>
     const fromHash = parseHash();
     if (fromHash) return fromHash;
     const key = storageKey(config);
-    const saved = localStorage.getItem(key);
+    const saved = readSaved(key);
     if (saved && enabledViews.includes(saved)) {
       return { view: saved };
     }
@@ -4219,17 +4463,17 @@ ${text}</tr>
   function setView(view, config) {
     window.location.hash = view;
     const key = storageKey(config);
-    localStorage.setItem(key, view);
+    save(key, view);
   }
   function setDayView(dateStr, config) {
     window.location.hash = `day/${dateStr}`;
     const key = storageKey(config);
-    localStorage.setItem(key, "day");
+    save(key, "day");
   }
   function eventHref(entry) {
     const id = entry?.id || entry?.parentId;
     if (!id) return null;
-    const fragment = `#event/${encodeHashId(id)}`;
+    const fragment = `#event/${encodeOrKeep(id)}`;
     if (document.querySelector("base[href]") === null) return fragment;
     return new URL(fragment, window.location.href).href;
   }
@@ -4580,12 +4824,12 @@ ${text}</tr>
     imagePosition: VALID_IMAGE_POSITIONS,
     palette: VALID_PALETTES
   };
-  function isPlainObject(value) {
+  function isPlainObject2(value) {
     return value != null && typeof value === "object" && !Array.isArray(value);
   }
   var themeNames = [];
   function validateBundle(name, bundle) {
-    if (!isPlainObject(bundle)) {
+    if (!isPlainObject2(bundle)) {
       throw new Error(`Theme "${name}": bundle must be a plain object`);
     }
     for (const key of Object.keys(bundle)) {
@@ -4607,7 +4851,7 @@ ${text}</tr>
     }
     for (const section of ["defaults", "constraints"]) {
       if (bundle[section] !== void 0) {
-        if (!isPlainObject(bundle[section])) {
+        if (!isPlainObject2(bundle[section])) {
           throw new Error(`Theme "${name}": ${section} must be a plain object`);
         }
         for (const [key, value] of Object.entries(bundle[section])) {
@@ -4623,7 +4867,7 @@ ${text}</tr>
       }
     }
     if (bundle.overrides !== void 0) {
-      if (!isPlainObject(bundle.overrides)) {
+      if (!isPlainObject2(bundle.overrides)) {
         throw new Error(`Theme "${name}": overrides must be a plain object`);
       }
     }
@@ -5247,7 +5491,7 @@ ${text}</tr>
   function buildShareUrl(base, target) {
     const normalized = normalizeBase(base);
     if (target.kind === "event") {
-      return `${normalized}/event/${encodeURIComponent(target.eventId)}`;
+      return `${normalized}/event/${encodeOrKeep(target.eventId)}`;
     }
     return target.view ? `${normalized}#${target.view}` : normalized;
   }
@@ -5706,11 +5950,11 @@ ${text}</tr>
       }
       return;
     }
-    const pastLink = hasPastEvents ? `<button class="already-empty-past-link" onclick="this.dispatchEvent(new CustomEvent('already:show-past', { bubbles: true }))">${showPastEvents}</button>` : "";
+    const pastLink = hasPastEvents ? `<button class="already-empty-past-link" onclick="this.dispatchEvent(new CustomEvent('already:show-past', { bubbles: true }))">${escapeHtml(showPastEvents)}</button>` : "";
     container.innerHTML = `
     <div class="already-empty">
       <div class="already-empty-icon">\u{1F4C5}</div>
-      <p>${noUpcomingEvents}</p>
+      <p>${escapeHtml(noUpcomingEvents)}</p>
       ${pastLink}
     </div>`;
     if (hasPastEvents) {
@@ -5733,8 +5977,8 @@ ${text}</tr>
     }
     container.innerHTML = `
     <div class="already-error">
-      <p>${couldNotLoad}</p>
-      <button class="already-error-retry">${retry}</button>
+      <p>${escapeHtml(couldNotLoad)}</p>
+      <button class="already-error-retry">${escapeHtml(retry)}</button>
     </div>`;
     container.querySelector(".already-error-retry")?.addEventListener("click", onRetry);
   }
@@ -5932,7 +6176,8 @@ ${text}</tr>
     const i18n = config?.i18n || {};
     const viewLabels = { ...DEFAULT_VIEW_LABELS, ...i18n.viewLabels };
     const mobileHiddenViews = config?.mobileHiddenViews || ["week"];
-    const filtered = isMobile ? views.filter((v) => !mobileHiddenViews.includes(v)) : views;
+    const known = views.filter((v) => VALID_VIEWS.includes(v));
+    const filtered = isMobile ? known.filter((v) => !mobileHiddenViews.includes(v)) : known;
     const bar = document.createElement("div");
     bar.className = "already-view-selector";
     bar.setAttribute("role", "tablist");
@@ -6222,8 +6467,9 @@ ${text}</tr>
 
   // src/views/lightbox.js
   var currentClose = null;
-  function openLightbox(images, startIndex, altText) {
-    if (!images || images.length === 0) return;
+  function openLightbox(allImages, startIndex, altText) {
+    if (!allImages || allImages.length === 0) return;
+    const images = [...allImages];
     if (currentClose) currentClose();
     const previousFocus = document.activeElement;
     const savedOverflow = document.body.style.overflow;
@@ -6243,8 +6489,9 @@ ${text}</tr>
     img.setAttribute("role", "button");
     img.setAttribute("aria-label", "Close image viewer");
     img.onerror = () => {
-      if (images.length > 1) {
-        goTo(current + 1);
+      images.splice(current, 1);
+      if (images.length > 0) {
+        goTo(current);
       } else {
         close();
       }
@@ -6254,6 +6501,7 @@ ${text}</tr>
     });
     closeBtn.textContent = "\xD7";
     function close() {
+      if (currentClose !== close) return;
       document.removeEventListener("keydown", onKeydown);
       currentClose = null;
       document.body.style.overflow = savedOverflow;
@@ -6346,7 +6594,8 @@ ${text}</tr>
     imgEl.alt = altText;
     imgEl.setAttribute("loading", "lazy");
     imgEl.onerror = () => {
-      loadedImages = loadedImages.filter((u) => u !== imgEl.src);
+      const failed = loadedImages[current];
+      loadedImages = loadedImages.filter((u) => u !== failed);
       if (loadedImages.length === 0) {
         gallery.closest(".already-detail-image")?.remove();
         return;
@@ -6466,7 +6715,7 @@ ${text}</tr>
     if (event.location) {
       const mapsUrl = locationTemplate.replaceAll(
         "{location}",
-        encodeURIComponent(event.location)
+        encodeOrKeep(event.location)
       );
       const locDiv = createElement("div", "already-detail-location");
       const locLink = createElement("a", null, {
@@ -7286,7 +7535,7 @@ ${text}</tr>
       });
       removeHrefRefresh = keepEventHrefsCurrent(el);
       postReadyToParent(
-        true ? "0.14.7" : "unknown"
+        true ? "0.15.0" : "unknown"
       );
       if (window.parent !== window && document.referrer) {
         const tryAdmitInteraction = makeThrottle({
@@ -7338,12 +7587,13 @@ ${text}</tr>
         }
       }
       if (newConfig.views !== void 0) {
-        if (Array.isArray(newConfig.views) && newConfig.views.length > 0) {
-          config.views = newConfig.views;
+        const views = Array.isArray(newConfig.views) ? newConfig.views.filter((v) => VALID_VIEWS.includes(v)) : [];
+        if (views.length > 0) {
+          config.views = views;
           needsRerender = true;
         } else {
           console.warn(
-            "already-cal: views must be a non-empty array, got:",
+            "already-cal: views must be an array with at least one known view, got:",
             newConfig.views
           );
         }
@@ -7391,7 +7641,7 @@ ${text}</tr>
       );
     }
     function handleMessage(event) {
-      if (event.data && typeof event.data === "object" && !Array.isArray(event.data) && event.data.type === "already:config" && event.data.config && typeof event.data.config === "object" && !Array.isArray(event.data.config)) {
+      if ((event.source === window.parent || event.source === window) && event.data && typeof event.data === "object" && !Array.isArray(event.data) && event.data.type === "already:config" && event.data.config && typeof event.data.config === "object" && !Array.isArray(event.data.config)) {
         instance.setConfig(event.data.config);
       }
     }

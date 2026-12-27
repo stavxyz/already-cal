@@ -124,6 +124,16 @@ describe("renderDetailView", () => {
     );
   });
 
+  it("renders a location that cannot be encoded", () => {
+    const container = document.createElement("div");
+    renderDetailView(
+      container,
+      createTestEvent({ location: "Hall \ud83d" }),
+      {},
+    );
+    assert.ok(container.querySelector(".already-detail-location a"));
+  });
+
   it("omits location when empty", () => {
     const container = document.createElement("div");
     const event = { ...baseEvent, location: "" };

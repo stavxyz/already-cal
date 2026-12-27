@@ -264,6 +264,10 @@ sanitization: {
 
 `noscript` is dropped even when `allowedTags` lists it.
 
+A description link opens in a new tab with `rel="noopener noreferrer"` when it has any `target` but `_self`, so it cannot load into one of the page's frames.
+
+A description that could take the parser long enough to stall the page is shown as plain text, with its tags removed and its line breaks kept (HTML), or as it was typed (Markdown). That happens to a Markdown description of more than 10,000 characters, 300 `[` (100 when they are not part of a link), 1,000 marks such as `*` and `_` that do not enclose a word or phrase, 100 quoted lines, more than three nested quotes or lists on one line, 300 addresses, 100 `(` that are not closed, a word of more than 1,000 characters, or a very large table, and to an HTML one of more than 50,000 characters, 4,000 tags, or fewer when many different formatting tags are used. It also happens to the rest of a view's descriptions once those before them took a second. The exact limits are in `src/util/description.js`.
+
 `allowedUrlSchemes.a` (default `http`, `https`, `mailto`, and `tel`) also applies to an event's links, its attachments, and its "Details" link. One with any other scheme is not shown; a relative URL always is. Your list replaces the default one, so to add a scheme, repeat the defaults:
 
 ```js
@@ -474,7 +478,7 @@ Any control your layout renders itself (a button, a link, a form) needs the clas
 
 ```js
 const url = event.links[0]?.url;
-if (url) {
+if (Already.isSafeLinkUrl(url, options.config)) {
   const register = document.createElement('a');
   register.className = 'already-card__action already-control';
   register.href = url;
@@ -483,7 +487,16 @@ if (url) {
 }
 ```
 
-Links inside an event's description are the exception: they are the author's content, so they cannot carry a class. Render the description into an element with the class `already-card__description`, as the Badge and Hero layouts do, and its links stay clickable while the text around them still opens the event. A layout that renders linked HTML anywhere else puts `already-control` on the element that holds it; clicks on that element then follow its links and do not open the event.
+Event data comes from whoever can edit the calendar. Set text with `textContent`, check every URL you put in an `href` with `Already.isSafeLinkUrl(url, options.config)`, and render the description only through `Already.renderDescription`, because `event.description` itself is not sanitized:
+
+```js
+const desc = document.createElement('div');
+desc.className = 'already-card__description';
+desc.innerHTML = Already.renderDescription(event.description, options.config);
+card.appendChild(desc);
+```
+
+Links inside an event's description are the exception to the `already-control` rule: they are the author's content, so they cannot carry a class. Render the description into an element with the class `already-card__description`, as the Badge and Hero layouts do, and its links stay clickable while the text around them still opens the event. A layout that renders linked HTML anywhere else puts `already-control` on the element that holds it; clicks on that element then follow its links and do not open the event.
 
 > **Note:** Built-in layouts (`clean`, `hero`, `badge`, `compact`) render event times in the viewer's local zone, appending the event's source-calendar zone when it differs, via the internal `formatEventWhen` helper — they do not use `options.timezone` for this. A custom layout that formats times with `options.timezone` directly renders in the calendar/source-zone fallback instead, and will look inconsistent with built-in layouts.
 
@@ -582,8 +595,15 @@ renderEmpty: ({ hasPastEvents }) => {
 - `message` — the error message string
 
 ```js
-renderError: ({ message }) => `<div class="my-error">${message}</div>`,
+renderError: ({ message }) => {
+  const el = document.createElement('div');
+  el.className = 'my-error';
+  el.textContent = message;
+  return el;
+},
 ```
+
+The message is not escaped, so do not put it in an HTML string: a returned string becomes the page's HTML.
 
 ## Runtime Updates
 
@@ -603,7 +623,7 @@ cal.setConfig({ theme: { palette: 'dark' } });
 | `theme.orientation` | Re-renders current view |
 | `theme.imagePosition` | Re-renders current view |
 | CSS overrides (e.g. `theme.primary`) | Instant — sets CSS custom property |
-| `views` | Re-renders view selector. Must be a non-empty array. |
+| `views` | Re-renders view selector. Must be an array with at least one built-in view name; other names are dropped. |
 | `showPastEvents` | Re-renders with updated filter |
 | `pageSize` | Re-renders with new pagination. Must be a positive finite number. |
 | `defaultView` | Switches to the specified view and re-renders. Must be in the `views` array. |
@@ -625,7 +645,7 @@ iframe.contentWindow.postMessage({
 }, '*');
 ```
 
-The `"already:config"` type prefix is required. Messages without it are silently ignored. The `config` object has the same shape as the `setConfig()` argument. The accepted config keys are purely presentational, so no origin check is performed.
+The `"already:config"` type prefix is required. Messages without it are silently ignored. Messages from any window other than the embedding page (`window.parent`), or the page itself, are ignored too. The origin is not checked, because any site may embed the widget. The `config` object has the same shape as the `setConfig()` argument.
 
 ### `instance.destroy()`
 

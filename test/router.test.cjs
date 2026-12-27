@@ -214,6 +214,16 @@ describe("parseHash on a page whose path is an event deep link", () => {
     }
   });
 
+  // Going back takes jsdom longer than a tick on a busy machine, so wait for
+  // the navigation itself.
+  async function goBack() {
+    const moved = new Promise((resolve) => {
+      window.addEventListener("hashchange", resolve, { once: true });
+    });
+    window.history.back();
+    await moved;
+  }
+
   it("reopens the path's event when the browser's Back returns to the arrival entry", async () => {
     const tick = () => new Promise((r) => setTimeout(r, 10));
     // jsdom queues one hashchange task per assignment the synchronous tests
@@ -224,8 +234,7 @@ describe("parseHash on a page whose path is an event deep link", () => {
     try {
       window.location.hash = "#grid";
       await tick();
-      window.history.back();
-      await tick();
+      await goBack();
       assert.strictEqual(
         window.location.href,
         "http://localhost/cal/event/abc",
@@ -252,8 +261,7 @@ describe("parseHash on a page whose path is an event deep link", () => {
     try {
       window.location.hash = "#grid";
       await tick();
-      window.history.back();
-      await tick();
+      await goBack();
       assert.strictEqual(window.location.hash, "#main");
       assert.deepStrictEqual(seen, [
         { view: "grid" },

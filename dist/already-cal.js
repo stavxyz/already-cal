@@ -4378,6 +4378,19 @@ ${text}</tr>
     const hash = window.location.hash.slice(1);
     return routeFromHash(hash) ?? routeFromPath();
   }
+  function readSaved(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function save(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+    }
+  }
   function getInitialView(defaultView, enabledViews, config) {
     if (config?.initialEvent) {
       return { view: "detail", eventId: config.initialEvent };
@@ -4385,7 +4398,7 @@ ${text}</tr>
     const fromHash = parseHash();
     if (fromHash) return fromHash;
     const key = storageKey(config);
-    const saved = localStorage.getItem(key);
+    const saved = readSaved(key);
     if (saved && enabledViews.includes(saved)) {
       return { view: saved };
     }
@@ -4394,12 +4407,12 @@ ${text}</tr>
   function setView(view, config) {
     window.location.hash = view;
     const key = storageKey(config);
-    localStorage.setItem(key, view);
+    save(key, view);
   }
   function setDayView(dateStr, config) {
     window.location.hash = `day/${dateStr}`;
     const key = storageKey(config);
-    localStorage.setItem(key, "day");
+    save(key, "day");
   }
   function eventHref(entry) {
     const id = entry?.id || entry?.parentId;

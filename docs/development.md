@@ -138,6 +138,8 @@ npm run test:coverage    # run with c8 coverage report
 node test/browser/description-handlers.cjs /path/to/node_modules/playwright
 ```
 
+`test/browser/views.cjs` takes the same argument and renders every view of the built `dist/already-cal.js` in the same three browsers, first with ordinary events and then with 50 events whose descriptions are built to stall a parser. Run it after a build, before a release. Set `CHROMIUM_PATH` to use an installed Chromium in place of Playwright's own; both scripts read it.
+
 ### Coverage thresholds
 
 Enforced by [c8](https://github.com/bcoe/c8) in CI (Node 22 only):

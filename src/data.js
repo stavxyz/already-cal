@@ -76,6 +76,18 @@ function textOr(value, fallback) {
   return typeof value === "string" ? value : fallback;
 }
 
+// Views turn these into text, which throws for some objects. A host page may
+// give a Date for `start` and `end`.
+const TEXT_FIELDS = ["id", "title", "location", "start", "end"];
+
+function isPlainObject(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.getTime !== "function"
+  );
+}
+
 function isHttpString(value) {
   return typeof value === "string" && value.startsWith("http");
 }
@@ -126,7 +138,11 @@ function firstPlainUrl(text) {
 }
 
 /** Enrich a raw event: extract directives, images, links, attachments, and tags from description. */
-export function enrichEvent(event, config) {
+export function enrichEvent(source, config) {
+  const event = { ...source };
+  for (const field of TEXT_FIELDS) {
+    if (isPlainObject(event[field])) delete event[field];
+  }
   let description = textOr(event.description, "");
   const isSafeImage = (url) => isSafeImageUrl(url, config);
   let image = isSafeImage(event.image) ? event.image : null;
@@ -230,7 +246,9 @@ export function enrichEvent(event, config) {
 
   // Build tags from tag tokens, merging with any existing tags
   const tagTokens = tokenSet.ofType("tag");
-  const existingTags = objectsOf(event.tags);
+  const existingTags = (Array.isArray(event.tags) ? event.tags : []).filter(
+    (tag) => typeof tag === "string" || (tag && typeof tag === "object"),
+  );
   const tags = [
     ...existingTags,
     ...tagTokens.map((t) => ({ key: t.metadata.key, value: t.metadata.value })),

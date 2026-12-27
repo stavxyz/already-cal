@@ -61,6 +61,10 @@ const INPUTS = {
   '"#already:x:<a href=\'" then one long run': (n) =>
     `#already:x:<a href='${"a".repeat(n - 27)}">x</a>`,
   '"// " comment lines': (n) => repeatTo("// x\n", n),
+  "a long text, then paragraphs filled by a comment": (n) =>
+    `${"a".repeat(n / 2)}${repeatTo("<p>// </p>", n / 2)}`,
+  "a long whitespace run, then paragraphs filled by a comment": (n) =>
+    `x${" ".repeat(n / 2 - 1)}${repeatTo("<p>// </p>", n / 2)}`,
   "Markdown with unclosed links": (n) => `**x** ${repeatTo("[a](", n - 6)}`,
   "Markdown with unclosed image links": (n) =>
     `**x** ${repeatTo("![a](", n - 6)}`,
@@ -129,6 +133,50 @@ describe("adversarial descriptions", () => {
       const times = `${tShort.toFixed(1)} ms at ${SHORT}, ${tLong.toFixed(1)} ms at ${LONG}`;
       assert.ok(tLong < MAX_GROWTH * tShort + NOISE_MS, times);
       assert.ok(tLong < CEILING_MS, times);
+    });
+  }
+});
+
+// These are slow at lengths far below the ones above, so what is checked is
+// the time itself, at the lengths people do write.
+describe("descriptions built to stall the Markdown and HTML parsers", () => {
+  const quotes = (depth, lines, sep) =>
+    Array.from(
+      { length: lines },
+      (_, i) => `${">".repeat(1 + ((lines - i - 1) % depth))}a`,
+    ).join(sep);
+  const SLOW = {
+    "nested quotes": () => quotes(30, 30, "\n"),
+    "quotes within the depth limit": () => quotes(5, 100, "\nb\n"),
+    "list markers and quotes": () => repeatTo("> - > - a\nb\n", 1200),
+    "unclosed links": () => repeatTo("[](", 899),
+    "unclosed emphasis": () => repeatTo("*a ", 2990),
+    "a run of underscores": () => repeatTo("_", 990),
+    "long text of unclosed marks": () => repeatTo("*a [](", 19000),
+  };
+  const LIMIT_MS = 1000;
+  let mod;
+  before(async () => {
+    require("../setup-dom.cjs");
+    mod = await import("../../src/util/description.js");
+    mod.renderDescription("**x** [a](https://example.com)\n\n> b");
+  });
+
+  for (const [label, make] of Object.entries(SLOW)) {
+    it(`${label}: under ${LIMIT_MS} ms`, () => {
+      const description = `**x**\n\n${make()}`;
+      for (const run of [
+        () => mod.renderDescription(description),
+        () => mod.plainTextDescription({ description }),
+      ]) {
+        let best = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < MIN_RUNS; i++) {
+          const start = performance.now();
+          run();
+          best = Math.min(best, performance.now() - start);
+        }
+        assert.ok(best < LIMIT_MS, `${best.toFixed(0)} ms`);
+      }
     });
   }
 });

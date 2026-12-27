@@ -20,7 +20,9 @@ function renderGallery(images, altText) {
   imgEl.alt = altText;
   imgEl.setAttribute("loading", "lazy");
   imgEl.onerror = () => {
-    loadedImages = loadedImages.filter((u) => u !== imgEl.src);
+    // Not `imgEl.src`: the browser may spell the URL differently.
+    const failed = loadedImages[current];
+    loadedImages = loadedImages.filter((u) => u !== failed);
     if (loadedImages.length === 0) {
       gallery.closest(".already-detail-image")?.remove();
       return;

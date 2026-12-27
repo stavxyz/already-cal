@@ -1,4 +1,4 @@
-import { setView } from "../router.js";
+import { setView, VALID_VIEWS } from "../router.js";
 
 const DEFAULT_VIEW_LABELS = {
   month: "Month",
@@ -100,9 +100,10 @@ export function renderViewSelector(
   const i18n = config?.i18n || {};
   const viewLabels = { ...DEFAULT_VIEW_LABELS, ...i18n.viewLabels };
   const mobileHiddenViews = config?.mobileHiddenViews || ["week"];
+  const known = views.filter((v) => VALID_VIEWS.includes(v));
   const filtered = isMobile
-    ? views.filter((v) => !mobileHiddenViews.includes(v))
-    : views;
+    ? known.filter((v) => !mobileHiddenViews.includes(v))
+    : known;
 
   const bar = document.createElement("div");
   bar.className = "already-view-selector";

@@ -359,6 +359,13 @@ function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
     }
   }
 
+  // A named target could load the link into one of the host page's frames,
+  // or keep window.opener, so every target but `_self` becomes `_blank`.
+  const target = getAttribute.call(element, "target");
+  if (tag === "a" && target !== null && target.toLowerCase() !== "_self") {
+    setAttribute.call(element, "target", "_blank");
+  }
+
   // Defense-in-depth: window.opener leak via target="_blank". Force
   // `noopener noreferrer` into the rel attribute regardless of what the
   // author wrote. Runs after the allow-list filter so `rel` is already
@@ -525,6 +532,56 @@ function stripHtml(html) {
  */
 const MARKDOWN_PARSE_LIMIT = 500;
 
+// marked's time grows much faster than the text on three things: `[` that
+// open no link, marks such as `*` that close nothing, and quotes, which it
+// parses again for each level and each line. No description a person writes
+// comes near these limits.
+const MAX_MARKDOWN_LENGTH = 20000;
+const MAX_BRACKETS = 300;
+const MAX_MARK_CHARS = 1000;
+const MAX_QUOTE_LINES = 100;
+const MAX_LINE_NESTING = 5;
+const LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
+const QUOTE_LINE_RE = new RegExp(
+  `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
+  "gm",
+);
+const NESTED_LINE_RE = new RegExp(
+  `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+  "m",
+);
+
+/** Whether marked could take long enough on this text to stall the page. */
+function isCostlyMarkdown(text) {
+  const count = (re) => text.match(re)?.length ?? 0;
+  return (
+    text.length > MAX_MARKDOWN_LENGTH ||
+    count(/\[/g) > MAX_BRACKETS ||
+    count(/[*_~`!]/g) > MAX_MARK_CHARS ||
+    count(QUOTE_LINE_RE) > MAX_QUOTE_LINES ||
+    NESTED_LINE_RE.test(text)
+  );
+}
+
+// An HTML parser opens every unclosed formatting element again in each block
+// that follows, so a small text can become (formatting tags x other tags)
+// elements. This is the most that product may be.
+const MAX_HTML_ELEMENTS = 100000;
+const FORMATTING_TAG_RE =
+  /<(\/?)(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/>]/gi;
+
+/** Whether the HTML could parse into enough elements to stall the page. */
+function isCostlyHtml(html) {
+  let opened = 0;
+  let closed = 0;
+  for (const [, slash] of html.matchAll(FORMATTING_TAG_RE)) {
+    if (slash) closed++;
+    else opened++;
+  }
+  const tags = html.match(/<[a-z/]/gi)?.length ?? 0;
+  return opened * (tags - opened - closed) > MAX_HTML_ELEMENTS;
+}
+
 /**
  * `marked.parse(text)` for at most the first MARKDOWN_PARSE_LIMIT characters.
  * A longer description is cut at the last newline before the limit if that
@@ -541,6 +598,9 @@ const MARKDOWN_PARSE_LIMIT = 500;
  * is left in place.
  */
 function markdownToHtmlBounded(text) {
+  if (isCostlyMarkdown(text.slice(0, MARKDOWN_PARSE_LIMIT))) {
+    return escapeNonTagLt(text);
+  }
   if (text.length <= MARKDOWN_PARSE_LIMIT) return marked.parse(text);
   const head = text.slice(0, MARKDOWN_PARSE_LIMIT);
   const newline = head.lastIndexOf("\n");
@@ -596,16 +656,30 @@ export function plainTextDescription(event) {
   return decodeHtmlEntities(stripped).replace(/\s+/g, " ").trim();
 }
 
-/** Render event description text as sanitized HTML based on auto-detected format. */
+function escapedText(text) {
+  return escapeHtml(text).replace(/\n/g, "<br>");
+}
+
+/**
+ * Render event description text as sanitized HTML based on auto-detected
+ * format. Text that would take too long to parse, or that cannot be parsed,
+ * is shown as plain text. Public API: a custom layout must use this, because
+ * `event.description` itself is not sanitized.
+ */
 export function renderDescription(text, config) {
   if (!text) return "";
   const format = detectFormat(text);
-  switch (format) {
-    case "html":
-      return sanitizeHtml(text, config);
-    case "markdown":
-      return sanitizeHtml(marked.parse(text), config);
-    default:
-      return escapeHtml(text).replace(/\n/g, "<br>");
+  if (format === "plain") return escapedText(text);
+  try {
+    if (format === "html" || !isCostlyMarkdown(text)) {
+      const html = format === "html" ? text : marked.parse(text);
+      if (!isCostlyHtml(html)) return sanitizeHtml(html, config);
+    }
+  } catch (err) {
+    // Such as a stack overflow on deeply nested markup.
+    console.warn("already-cal: description shown as plain text:", err);
   }
+  return escapedText(
+    format === "html" ? decodeHtmlEntities(stripHtml(text)).trim() : text,
+  );
 }

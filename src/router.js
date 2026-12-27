@@ -1,6 +1,6 @@
 import { EVENT_PATH_RE } from "./util/event-path.js";
 
-const VALID_VIEWS = ["month", "week", "day", "grid", "list"];
+export const VALID_VIEWS = ["month", "week", "day", "grid", "list"];
 
 function storageKey(config) {
   const prefix = config?.storageKeyPrefix || "already";

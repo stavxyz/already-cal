@@ -6,12 +6,14 @@ let currentClose = null;
 
 /**
  * Open a fullscreen image lightbox overlay with navigation controls.
- * @param {string[]} images - Non-empty array of image URLs
+ * @param {string[]} allImages - Non-empty array of image URLs
  * @param {number} startIndex - Zero-based index of the initially displayed image
  * @param {string} altText - Shared alt text for all images (typically the event title)
  */
-export function openLightbox(images, startIndex, altText) {
-  if (!images || images.length === 0) return;
+export function openLightbox(allImages, startIndex, altText) {
+  if (!allImages || allImages.length === 0) return;
+  // A copy, because images that fail to load are taken out of it.
+  const images = [...allImages];
 
   // Close any existing lightbox before opening a new one
   if (currentClose) currentClose();
@@ -38,8 +40,9 @@ export function openLightbox(images, startIndex, altText) {
   img.setAttribute("aria-label", "Close image viewer");
 
   img.onerror = () => {
-    if (images.length > 1) {
-      goTo(current + 1);
+    images.splice(current, 1);
+    if (images.length > 0) {
+      goTo(current);
     } else {
       close();
     }

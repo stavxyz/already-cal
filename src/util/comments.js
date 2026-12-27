@@ -69,8 +69,8 @@ function commentAt(text, pos) {
 
 // Sticky twin of BREAK_RE for a look at one position.
 const BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-// An opening tag at the end of a string, with trailing whitespace allowed.
-const OPENER_AT_END_RE = /<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>\s*$/i;
+// A string that is one opening tag.
+const OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
 const CLOSERS = new Map();
 
 // A newline or <br> at `pos`, so the caller can take it with a comment it
@@ -96,26 +96,57 @@ function closingTagAt(text, pos, name) {
   return m ? m[0].length : 0;
 }
 
+/**
+ * The kept text, in pieces. Each block-level tag is a piece of its own, so
+ * whether the text ends with an opening tag is known without searching it.
+ */
+class KeptText {
+  #pieces = [];
+  // Indexes of the pieces that are not only whitespace.
+  #solid = [];
+
+  add(piece) {
+    if (piece === "") return;
+    if (/\S/.test(piece)) this.#solid.push(this.#pieces.length);
+    this.#pieces.push(piece);
+  }
+
+  /** Name of the block-level element whose opening tag, with nothing but
+   *  whitespace after it, ends the text, or null. */
+  openerAtEnd() {
+    const last = this.#pieces[this.#solid.at(-1)];
+    const m = last === undefined ? null : OPENER_RE.exec(last);
+    if (!m || last.endsWith("/>")) return null;
+    const name = m[1].toLowerCase();
+    return BLOCK_TAGS.has(name) ? name : null;
+  }
+
+  /** Remove that opening tag and the whitespace after it. */
+  dropOpener() {
+    this.#pieces.length = this.#solid.pop();
+  }
+
+  toString() {
+    return this.#pieces.join("");
+  }
+}
+
 // After an element went out with the comment that filled it, the wrapper
 // it alone filled is empty: `<div><p>// note</p></div>` leaves `<div>` in
-// `out` and `</div>` next in `text`. Drop such pairs, outermost last.
+// `out` and `</div>` next in `text`. Drop such pairs, outermost last, and
+// return where the text goes on.
 function dropEmptyWrappers(out, text, i) {
   for (;;) {
-    const lt = out.lastIndexOf("<");
-    if (lt === -1) return { out, i };
-    const m = OPENER_AT_END_RE.exec(out.slice(lt));
-    if (!m || m[0].endsWith("/>")) return { out, i };
-    const name = m[1].toLowerCase();
-    if (!BLOCK_TAGS.has(name)) return { out, i };
-    const closing = closingTagAt(text, i, name);
-    if (!closing) return { out, i };
-    out = out.slice(0, lt);
+    const name = out.openerAtEnd();
+    const closing = name ? closingTagAt(text, i, name) : 0;
+    if (!closing) return i;
+    out.dropOpener();
     i += closing;
   }
 }
 
 function removeComments(text) {
-  let out = "";
+  const out = new KeptText();
   let i = 0;
   let lineStart = true;
   while (i <= text.length) {
@@ -133,14 +164,14 @@ function removeComments(text) {
     BREAK_RE.lastIndex = i;
     const m = BREAK_RE.exec(text);
     if (!m) {
-      out += text.slice(i);
+      out.add(text.slice(i));
       break;
     }
-    out += text.slice(i, m.index);
+    out.add(text.slice(i, m.index));
     const after = m.index + m[0].length;
     const end = m[0] === "\n" ? -1 : commentAt(text, after);
     if (end === -1) {
-      out += m[0];
+      out.add(m[0]);
       i = after;
       lineStart = true;
       continue;
@@ -159,16 +190,16 @@ function removeComments(text) {
     if (!m[1] && !m[0].endsWith("/>")) {
       const closing = closingTagAt(text, end + taken, m[2]);
       if (closing) {
-        ({ out, i } = dropEmptyWrappers(out, text, end + taken + closing));
+        i = dropEmptyWrappers(out, text, end + taken + closing);
         lineStart = false;
         continue;
       }
     }
-    out += m[0];
+    out.add(m[0]);
     i = end + taken;
     lineStart = taken > 0;
   }
-  return out;
+  return out.toString();
 }
 
 /**

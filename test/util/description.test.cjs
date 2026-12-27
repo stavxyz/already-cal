@@ -417,14 +417,21 @@ describe("sanitizeHtml window.opener defense (rel on target=_blank)", () => {
     assert.strictEqual(out, '<a href="https://example.com">x</a>');
   });
 
-  it("does NOT add rel when target is a named frame (not _blank)", () => {
-    const out = sanitizeHtml(
-      '<a href="https://example.com" target="results">x</a>',
-    );
-    assert.strictEqual(
-      out,
-      '<a href="https://example.com" target="results">x</a>',
-    );
+  it("opens a link in a new tab when its target names a frame of the page", () => {
+    for (const target of ["results", "_top", "_parent", ""]) {
+      const out = sanitizeHtml(
+        `<a href="https://example.com" target="${target}">x</a>`,
+      );
+      assert.strictEqual(
+        out,
+        '<a href="https://example.com" target="_blank" rel="noopener noreferrer">x</a>',
+      );
+    }
+  });
+
+  it("leaves target='_self' alone", () => {
+    const link = '<a href="https://example.com" target="_self">x</a>';
+    assert.strictEqual(sanitizeHtml(link), link);
   });
 
   it("matches target='_blank' case-insensitively (HTML spec)", () => {
@@ -433,7 +440,7 @@ describe("sanitizeHtml window.opener defense (rel on target=_blank)", () => {
     );
     assert.strictEqual(
       out,
-      '<a href="https://example.com" target="_BLANK" rel="noopener noreferrer">x</a>',
+      '<a href="https://example.com" target="_blank" rel="noopener noreferrer">x</a>',
     );
   });
 

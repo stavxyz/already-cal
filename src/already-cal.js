@@ -2,7 +2,13 @@ import { composeEvents, compositeLeadImage } from "./composite.js";
 import { CONTENT_DEFAULTS } from "./content-defaults.js";
 import { loadData } from "./data.js";
 import { register } from "./registry.js";
-import { getInitialView, onHashChange, parseHash, setView } from "./router.js";
+import {
+  getInitialView,
+  onHashChange,
+  parseHash,
+  setView,
+  VALID_VIEWS,
+} from "./router.js";
 import { applyTheme } from "./theme.js";
 import { addThemeName, getTheme, getThemeNames } from "./themes/registry.js";
 import { keepEventHrefsCurrent } from "./ui/event-link.js";
@@ -31,6 +37,8 @@ import {
   DEFAULT_ALLOWED_TAGS,
   DEFAULT_ALLOWED_URL_SCHEMES,
   DEFAULT_RAW_TEXT_ELEMENTS,
+  isSafeLinkUrl,
+  renderDescription,
 } from "./util/description.js";
 import {
   postInteractionToParent,
@@ -135,12 +143,15 @@ const I18N_DEFAULTS = {
 // Expose defaults so consumers can extend rather than copy them
 // (e.g. `Already.DEFAULTS.knownPlatforms`, `Already.DEFAULT_ALLOWED_TAGS`).
 // Sanitizer constants are frozen at the source (see description.js).
+// `renderDescription` and `isSafeLinkUrl` are for custom layouts.
 export {
   DEFAULT_ALLOWED_ATTRS,
   DEFAULT_ALLOWED_TAGS,
   DEFAULT_ALLOWED_URL_SCHEMES,
   DEFAULT_RAW_TEXT_ELEMENTS,
   DEFAULTS,
+  isSafeLinkUrl,
+  renderDescription,
   rsvpViaFetch,
 };
 
@@ -797,12 +808,15 @@ export function init(userConfig) {
     }
 
     if (newConfig.views !== undefined) {
-      if (Array.isArray(newConfig.views) && newConfig.views.length > 0) {
-        config.views = newConfig.views;
+      const views = Array.isArray(newConfig.views)
+        ? newConfig.views.filter((v) => VALID_VIEWS.includes(v))
+        : [];
+      if (views.length > 0) {
+        config.views = views;
         needsRerender = true;
       } else {
         console.warn(
-          "already-cal: views must be a non-empty array, got:",
+          "already-cal: views must be an array with at least one known view, got:",
           newConfig.views,
         );
       }
@@ -856,11 +870,12 @@ export function init(userConfig) {
   }
 
   // postMessage listener for cross-origin config updates (e.g. iframe embeds).
-  // Origin is not checked — the accepted config keys (theme, views, showPastEvents,
-  // pageSize, defaultView) are purely presentational, so accepting them from any
-  // origin poses no security risk.
+  // Any site may embed the widget, so the origin is not checked, but only the
+  // embedding page (or this page itself) may send: a theme value can put text
+  // and images on the page.
   function handleMessage(event) {
     if (
+      event.source === window.parent &&
       event.data &&
       typeof event.data === "object" &&
       !Array.isArray(event.data) &&

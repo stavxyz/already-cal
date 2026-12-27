@@ -1,0 +1,197 @@
+require("./setup-dom.cjs");
+const { describe, it, before, afterEach } = require("node:test");
+const assert = require("node:assert");
+
+// Anyone who can edit a calendar, or invite its owner, writes the event data
+// and descriptions here. None of it may stop the page or run in it.
+let enrichEvent;
+let renderDescription;
+let isSafeLinkUrl;
+let renderEmpty;
+let renderError;
+let renderViewSelector;
+let openLightbox;
+let renderDetailView;
+
+before(async () => {
+  ({ enrichEvent } = await import("../src/data.js"));
+  ({ renderDescription, isSafeLinkUrl } = await import(
+    "../src/already-cal.js"
+  ));
+  ({ renderEmpty, renderError } = await import("../src/ui/states.js"));
+  ({ renderViewSelector } = await import("../src/ui/view-selector.js"));
+  ({ openLightbox } = await import("../src/views/lightbox.js"));
+  ({ renderDetailView } = await import("../src/views/detail.js"));
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("names that every object has", () => {
+  for (const name of ["constructor", "__proto__", "toString", "valueOf"]) {
+    it(`#already:${name}:x is an ordinary tag`, () => {
+      const { tags } = enrichEvent(
+        { id: "e", description: `#already:${name}:x` },
+        {},
+      );
+      // Directive keys are lowercased.
+      assert.deepStrictEqual(tags, [{ key: name.toLowerCase(), value: "x" }]);
+    });
+  }
+
+  it("a file extension named constructor gives a file, not a function", () => {
+    const { attachments } = enrichEvent(
+      { id: "e", description: "https://dropbox.com/s/abc/a.constructor" },
+      {},
+    );
+    for (const a of attachments) assert.strictEqual(typeof a.type, "string");
+  });
+});
+
+describe("links of an enriched event", () => {
+  it("leaves out every link, attachment, and event URL that could run script", () => {
+    const bad = { label: "x", url: "java\tscript:alert(1)" };
+    const good = { label: "y", url: "https://example.com/" };
+    const event = enrichEvent(
+      {
+        id: "e",
+        links: [bad, good, null],
+        attachments: [bad, { ...good, type: "file" }],
+        htmlLink: "javascript:alert(1)",
+      },
+      {},
+    );
+    assert.deepStrictEqual(event.links, [good]);
+    assert.deepStrictEqual(event.attachments, [{ ...good, type: "file" }]);
+    assert.strictEqual(event.htmlLink, "");
+  });
+
+  it("follows the host's own scheme list", () => {
+    const link = { label: "x", url: "webcal://example.com/a.ics" };
+    const config = {
+      sanitization: { allowedUrlSchemes: { a: ["https", "webcal"] } },
+    };
+    assert.deepStrictEqual(enrichEvent({ links: [link] }, {}).links, []);
+    assert.deepStrictEqual(enrichEvent({ links: [link] }, config).links, [
+      link,
+    ]);
+  });
+});
+
+describe("helpers for custom layouts", () => {
+  it("are exported, and refuse script", () => {
+    assert.strictEqual(isSafeLinkUrl("javascript:alert(1)"), false);
+    assert.strictEqual(
+      renderDescription('<p>a</p><img src="x" onerror="alert(1)">'),
+      '<p>a</p><img src="x">',
+    );
+  });
+});
+
+describe("descriptions that would take too long to parse", () => {
+  const costly = {
+    "nested quotes": Array.from(
+      { length: 32 },
+      (_, i) => `${">".repeat(32 - i)}a`,
+    ).join("\n"),
+    "many quote lines": "> a\n".repeat(5000),
+    "unclosed links": "[](".repeat(2000),
+    "unclosed emphasis": "*a ".repeat(5000),
+    "long text": "a ".repeat(20000),
+  };
+  for (const [label, text] of Object.entries(costly)) {
+    it(`shows Markdown with ${label} as plain text`, () => {
+      const html = renderDescription(`# T **x**\n\n${text}`);
+      assert.ok(html.startsWith("# T **x**<br><br>"), html.slice(0, 60));
+      assert.ok(!/<(?!br>)/.test(html));
+    });
+  }
+
+  it("shows HTML that would multiply into too many elements as plain text", () => {
+    const open = Array.from({ length: 400 }, (_, i) => `<b id="${i}">`);
+    const html = renderDescription(
+      `${open.join("")}${"<p>a&lt;i&gt;".repeat(800)}`,
+    );
+    assert.ok(!html.includes("<b"));
+    assert.ok(html.includes("a&lt;i&gt;"));
+  });
+
+  it("shows a description as plain text when rendering it throws", (t) => {
+    t.mock.method(console, "warn", () => {});
+    const config = {
+      get sanitization() {
+        throw new RangeError("Maximum call stack size exceeded");
+      },
+    };
+    assert.strictEqual(
+      renderDescription("<p>a &lt;b&gt;</p>", config),
+      "a &lt;b&gt;",
+    );
+  });
+
+  it("still renders a long, ordinary description", () => {
+    const md = `# Program\n\n${"- **Name**: talk, see [page](https://example.com/a)\n".repeat(120)}\n${"-".repeat(60)}\n\n> > a reply\n> a quote\n`;
+    const html = renderDescription(md);
+    assert.ok(html.includes("<h1>Program</h1>"));
+    assert.strictEqual(html.match(/<strong>/g).length, 120);
+    assert.ok(html.includes("<blockquote>"));
+    const list = `<ul>${'<li><strong>Name</strong> <a href="https://example.com/">page</a></li>'.repeat(120)}</ul>`;
+    assert.strictEqual(renderDescription(list), list);
+  });
+});
+
+describe("text and view names set at run time", () => {
+  it("shows i18n strings as text", () => {
+    const el = document.createElement("div");
+    const x = "<img src=x onerror=alert(1)>";
+    const i18n = {
+      noUpcomingEvents: x,
+      showPastEvents: x,
+      couldNotLoad: x,
+      retry: x,
+    };
+    renderEmpty(el, true, () => {}, { i18n });
+    assert.strictEqual(el.querySelector("img"), null);
+    assert.strictEqual(el.querySelector("p").textContent, x);
+    renderError(el, "m", () => {}, { i18n });
+    assert.strictEqual(el.querySelector("img"), null);
+    assert.strictEqual(el.querySelector("button").textContent, x);
+  });
+
+  it("gives no tab to a view that does not exist", () => {
+    const el = document.createElement("div");
+    renderViewSelector(el, ["grid", "constructor", "Click me"], "grid", false);
+    assert.strictEqual(el.querySelectorAll("[role=tab]").length, 1);
+  });
+});
+
+describe("images that do not load", () => {
+  // The browser writes these URLs differently from the event.
+  const urls = ["https://EXAMPLE.com/a b.png", "https://EXAMPLE.com/c d.png"];
+
+  it("are each tried once by the detail gallery", () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const event = enrichEvent(
+      { id: "e", title: "T", start: "2026-04-04T10:00:00Z", images: urls },
+      {},
+    );
+    renderDetailView(el, event, "UTC", () => {}, {});
+    const img = el.querySelector(".already-detail-gallery-img");
+    img.onerror();
+    assert.ok(img.isConnected);
+    img.onerror();
+    assert.ok(!img.isConnected, "no image is left, so the gallery is gone");
+  });
+
+  it("are each tried once by the lightbox, which then closes", () => {
+    openLightbox(urls, 0, "Alt");
+    const img = document.querySelector(".already-lightbox-img");
+    img.onerror();
+    assert.ok(img.isConnected);
+    img.onerror();
+    assert.strictEqual(document.querySelector(".already-lightbox"), null);
+    assert.strictEqual(urls.length, 2, "the caller's list is not changed");
+  });
+});

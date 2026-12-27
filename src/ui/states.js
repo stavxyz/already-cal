@@ -1,3 +1,5 @@
+import { escapeHtml } from "../util/sanitize.js";
+
 /** Render the loading state (custom renderer or default pulse animation). */
 export function renderLoading(container, config) {
   if (config?.renderLoading) {
@@ -42,12 +44,12 @@ export function renderEmpty(container, hasPastEvents, onShowPast, config) {
   }
 
   const pastLink = hasPastEvents
-    ? `<button class="already-empty-past-link" onclick="this.dispatchEvent(new CustomEvent('already:show-past', { bubbles: true }))">${showPastEvents}</button>`
+    ? `<button class="already-empty-past-link" onclick="this.dispatchEvent(new CustomEvent('already:show-past', { bubbles: true }))">${escapeHtml(showPastEvents)}</button>`
     : "";
   container.innerHTML = `
     <div class="already-empty">
       <div class="already-empty-icon">📅</div>
-      <p>${noUpcomingEvents}</p>
+      <p>${escapeHtml(noUpcomingEvents)}</p>
       ${pastLink}
     </div>`;
   if (hasPastEvents) {
@@ -79,8 +81,8 @@ export function renderError(container, message, onRetry, config) {
 
   container.innerHTML = `
     <div class="already-error">
-      <p>${couldNotLoad}</p>
-      <button class="already-error-retry">${retry}</button>
+      <p>${escapeHtml(couldNotLoad)}</p>
+      <button class="already-error-retry">${escapeHtml(retry)}</button>
     </div>`;
   container
     .querySelector(".already-error-retry")

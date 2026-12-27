@@ -4,7 +4,7 @@ import {
   labelForType,
 } from "./util/attachments.js";
 import { stripComments } from "./util/comments.js";
-import { detectFormat } from "./util/description.js";
+import { detectFormat, isSafeLinkUrl } from "./util/description.js";
 import { extractDirectives, FLAG_FIELDS } from "./util/directives.js";
 import { stableIndex } from "./util/hash.js";
 import { extractImageTokens, normalizeImageUrl } from "./util/images.js";
@@ -241,6 +241,9 @@ export function enrichEvent(event, config) {
         ? directiveWebsite.metadata.value
         : firstPlainUrl(description);
 
+  // Every consumer, custom layouts included, may put these in an href.
+  const isSafe = (item) => isSafeLinkUrl(item?.url, config);
+
   const { _imageAttachments, ...rest } = event;
   return {
     ...rest,
@@ -248,12 +251,12 @@ export function enrichEvent(event, config) {
     descriptionFormat,
     image,
     images,
-    links,
+    links: links.filter(isSafe),
     website,
-    attachments,
+    attachments: attachments.filter(isSafe),
     tags,
     ...flags,
-    htmlLink: event.htmlLink || "",
+    htmlLink: isSafeLinkUrl(event.htmlLink, config) ? event.htmlLink : "",
   };
 }
 

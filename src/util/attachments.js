@@ -49,7 +49,7 @@ function classifyUrl(url) {
 
   if (ext) {
     if (IMAGE_EXTENSIONS.has(ext)) return null;
-    if (EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
+    if (Object.hasOwn(EXTENSION_MAP, ext)) return EXTENSION_MAP[ext];
     return null;
   }
 

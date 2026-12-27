@@ -173,7 +173,10 @@ function parseDirective(body) {
   if (!value) return null;
 
   // 1. Known platform?
-  const platform = DIRECTIVE_PLATFORMS[type];
+  // hasOwn: `type` is author text and could name an Object.prototype member.
+  const platform = Object.hasOwn(DIRECTIVE_PLATFORMS, type)
+    ? DIRECTIVE_PLATFORMS[type]
+    : null;
   if (platform) {
     return {
       canonicalId: `${platform.canonicalPrefix}:${value}`,

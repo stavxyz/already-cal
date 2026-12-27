@@ -30,7 +30,9 @@ jobs:
             code:
               - 'src/**'
               - 'test/**'
+              - 'dist/**'
               - 'build.cjs'
+              - '.github/workflows/tests.yml'
               - 'package.json'
               - 'package-lock.json'
 

@@ -3597,6 +3597,11 @@ ${text}</tr>
     const schemes = config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
     return isUrlSchemeAllowed(url, Array.from(schemes));
   }
+  function isSafeImageUrl(url, config) {
+    if (typeof url !== "string" || url === "") return false;
+    const schemes = config?.sanitization?.allowedUrlSchemes?.img ?? DEFAULT_ALLOWED_URL_SCHEMES.img;
+    return isUrlSchemeAllowed(url, [...schemes, "data", "blob"]);
+  }
   function mergeRelTokens(existing) {
     const seen = /* @__PURE__ */ new Set();
     const tokens = [];
@@ -3703,8 +3708,11 @@ ${text}</tr>
   var TAG_RE2 = /<[^<>]*>/g;
   var MAX_MARKDOWN_LENGTH = 1e4;
   var MAX_BRACKETS = 300;
+  var MAX_OPEN_BRACKETS = 100;
+  var WHOLE_LINK_RE = /\[[^[\]\n]*\]\([^()\s]+\)/g;
   var MAX_MARK_CHARS = 1e3;
   var MAX_QUOTE_LINES = 100;
+  var MAX_TABLE_CELLS = 5e3;
   var MAX_LINE_NESTING = 5;
   var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
   var QUOTE_LINE_RE = new RegExp(
@@ -3715,9 +3723,17 @@ ${text}</tr>
     `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
     "m"
   );
+  function tableCells(text) {
+    const lines = text.split("\n");
+    const widest = lines.reduce(
+      (most, line) => Math.max(most, line.split("|").length),
+      0
+    );
+    return widest > 1 ? widest * lines.length : 0;
+  }
   function isCostlyMarkdown(text) {
     const count = (re) => text.match(re)?.length ?? 0;
-    return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || NESTED_LINE_RE.test(text);
+    return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/\[/g) - count(WHOLE_LINK_RE) > MAX_OPEN_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || tableCells(text) > MAX_TABLE_CELLS || NESTED_LINE_RE.test(text);
   }
   function plainSpaces(text) {
     return text.replace(
@@ -4079,8 +4095,9 @@ ${text}</tr>
   }
   function enrichEvent(event, config) {
     let description = event.description || "";
-    let image = event.image || null;
-    let images = event.images && event.images.length > 0 ? event.images : [];
+    const isSafeImage = (url) => isSafeImageUrl(url, config);
+    let image = isSafeImage(event.image) ? event.image : null;
+    let images = Array.isArray(event.images) ? event.images.filter(isSafeImage) : [];
     let links = Array.isArray(event.links) ? event.links : [];
     const flags = {};
     for (const field2 of FLAG_FIELDS.values())
@@ -4134,7 +4151,7 @@ ${text}</tr>
     }
     const imageTokens = tokenSet.ofType("image");
     if (imageTokens.length > 0 && images.length === 0) {
-      images = imageTokens.map((t) => t.url);
+      images = imageTokens.map((t) => t.url).filter(isSafeImage);
     }
     if (flags.imageShuffle && images.length > 1 && !image) {
       const i = stableIndex(event.id, images.length);
@@ -4311,6 +4328,15 @@ ${text}</tr>
     }
   }
 
+  // src/util/encode.js
+  function encodeOrKeep(text) {
+    try {
+      return encodeURIComponent(text);
+    } catch {
+      return text;
+    }
+  }
+
   // src/util/event-path.js
   var EVENT_PATH_RE = /\/event\/([^/]+)\/?$/;
 
@@ -4325,13 +4351,6 @@ ${text}</tr>
       return decodeURIComponent(text);
     } catch {
       return text;
-    }
-  }
-  function encodeHashId(id) {
-    try {
-      return encodeURIComponent(id);
-    } catch {
-      return id;
     }
   }
   function routeFromHash(hash) {
@@ -4385,7 +4404,7 @@ ${text}</tr>
   function eventHref(entry) {
     const id = entry?.id || entry?.parentId;
     if (!id) return null;
-    const fragment = `#event/${encodeHashId(id)}`;
+    const fragment = `#event/${encodeOrKeep(id)}`;
     if (document.querySelector("base[href]") === null) return fragment;
     return new URL(fragment, window.location.href).href;
   }
@@ -5403,7 +5422,7 @@ ${text}</tr>
   function buildShareUrl(base, target) {
     const normalized = normalizeBase(base);
     if (target.kind === "event") {
-      return `${normalized}/event/${encodeURIComponent(target.eventId)}`;
+      return `${normalized}/event/${encodeOrKeep(target.eventId)}`;
     }
     return target.view ? `${normalized}#${target.view}` : normalized;
   }
@@ -6413,6 +6432,7 @@ ${text}</tr>
     });
     closeBtn.textContent = "\xD7";
     function close() {
+      if (currentClose !== close) return;
       document.removeEventListener("keydown", onKeydown);
       currentClose = null;
       document.body.style.overflow = savedOverflow;
@@ -6626,7 +6646,7 @@ ${text}</tr>
     if (event.location) {
       const mapsUrl = locationTemplate.replaceAll(
         "{location}",
-        encodeURIComponent(event.location)
+        encodeOrKeep(event.location)
       );
       const locDiv = createElement("div", "already-detail-location");
       const locLink = createElement("a", null, {

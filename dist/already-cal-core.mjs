@@ -3071,6 +3071,11 @@ function isSafeLinkUrl(url, config) {
   const schemes = config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
   return isUrlSchemeAllowed(url, Array.from(schemes));
 }
+function isSafeImageUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes = config?.sanitization?.allowedUrlSchemes?.img ?? DEFAULT_ALLOWED_URL_SCHEMES.img;
+  return isUrlSchemeAllowed(url, [...schemes, "data", "blob"]);
+}
 var SCRIPT_STYLE_OPEN_RE = /<(script|style)\b[^<>]*>/gi;
 function stripScriptStyle(html2) {
   const lower = html2.toLowerCase();
@@ -3104,8 +3109,11 @@ function stripHtml(html2) {
 var MARKDOWN_PARSE_LIMIT = 500;
 var MAX_MARKDOWN_LENGTH = 1e4;
 var MAX_BRACKETS = 300;
+var MAX_OPEN_BRACKETS = 100;
+var WHOLE_LINK_RE = /\[[^[\]\n]*\]\([^()\s]+\)/g;
 var MAX_MARK_CHARS = 1e3;
 var MAX_QUOTE_LINES = 100;
+var MAX_TABLE_CELLS = 5e3;
 var MAX_LINE_NESTING = 5;
 var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
 var QUOTE_LINE_RE = new RegExp(
@@ -3116,9 +3124,17 @@ var NESTED_LINE_RE = new RegExp(
   `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
   "m"
 );
+function tableCells(text) {
+  const lines = text.split("\n");
+  const widest = lines.reduce(
+    (most, line) => Math.max(most, line.split("|").length),
+    0
+  );
+  return widest > 1 ? widest * lines.length : 0;
+}
 function isCostlyMarkdown(text) {
   const count = (re) => text.match(re)?.length ?? 0;
-  return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || NESTED_LINE_RE.test(text);
+  return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/\[/g) - count(WHOLE_LINK_RE) > MAX_OPEN_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || tableCells(text) > MAX_TABLE_CELLS || NESTED_LINE_RE.test(text);
 }
 function plainSpaces(text) {
   return text.replace(
@@ -3438,8 +3454,9 @@ function firstPlainUrl(text) {
 }
 function enrichEvent(event, config) {
   let description = event.description || "";
-  let image = event.image || null;
-  let images = event.images && event.images.length > 0 ? event.images : [];
+  const isSafeImage = (url) => isSafeImageUrl(url, config);
+  let image = isSafeImage(event.image) ? event.image : null;
+  let images = Array.isArray(event.images) ? event.images.filter(isSafeImage) : [];
   let links = Array.isArray(event.links) ? event.links : [];
   const flags = {};
   for (const field of FLAG_FIELDS.values())
@@ -3493,7 +3510,7 @@ function enrichEvent(event, config) {
   }
   const imageTokens = tokenSet.ofType("image");
   if (imageTokens.length > 0 && images.length === 0) {
-    images = imageTokens.map((t) => t.url);
+    images = imageTokens.map((t) => t.url).filter(isSafeImage);
   }
   if (flags.imageShuffle && images.length > 1 && !image) {
     const i = stableIndex(event.id, images.length);

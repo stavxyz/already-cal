@@ -759,7 +759,7 @@ function commentAt(text, pos) {
   return m ? commentEnd(text, pos + m[0].length) : -1;
 }
 var BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-var OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
+var OPENER_RE = /^<([a-z][a-z0-9]{0,15})(?![\w-])[^<>]{0,1024}>$/i;
 var CLOSERS = /* @__PURE__ */ new Map();
 function lineBreakAt(text, pos) {
   BREAK_AT_RE.lastIndex = pos;

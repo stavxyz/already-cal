@@ -19,6 +19,8 @@ const playwright = require(path.resolve(process.argv[2]));
 const script = path.join(__dirname, "../../dist/already-cal.js");
 const VIEWS = ["month", "week", "day", "grid", "list"];
 const LIMIT_MS = 3000;
+// Its cards show the description.
+const LAYOUT = "badge";
 
 const each = (n, make) => Array.from({ length: n }, (_, i) => make(i)).join("");
 const HOSTILE = [
@@ -28,17 +30,25 @@ const HOSTILE = [
   `${each(400, (i) => `<b a${i}>`)}${each(400, (i) => `<em a${i}>`)}${"</b>x".repeat(400)}`,
   `${each(400, (i) => `<b id="${i}">`)}${"<p>a".repeat(800)}`,
   each(32, (i) => `${">".repeat(32 - i)}a\n`),
+  `a|${"a|".repeat(1100)}\r${"-|".repeat(1101)}\r${"a\r".repeat(2700)}`,
+  `![a](${"(".repeat(8100)}`,
+  `]${"www..".repeat(1900)}`,
+  `<p>${"<b ".repeat(16000)}`,
+  `<p ${each(30000, (i) => `a${i} `)}>`,
+  "<div>".repeat(4000),
+  "<p>" + "<em><code><strong>".repeat(3) + "<p>a".repeat(4900),
   "#already:constructor:x",
 ];
 
 /** Runs in the page: resolves to the render time and what is on the page. */
-async function render({ view, descriptions }) {
+async function render({ view, layout, descriptions }) {
   const el = document.createElement("div");
   document.body.replaceChildren(el);
   const start = performance.now();
   window.Already.init({
     el,
     defaultView: view,
+    theme: { layout },
     data: {
       calendar: { name: "Test", timezone: "UTC" },
       events: descriptions.map((description, i) => ({
@@ -84,6 +94,7 @@ async function check(name) {
         await page.addScriptTag({ content: fs.readFileSync(script, "utf8") });
         const { ms, missing } = await page.evaluate(render, {
           view,
+          layout: LAYOUT,
           descriptions,
         });
         if (missing) errors.push("no event was shown");

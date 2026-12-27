@@ -93,8 +93,9 @@ character 250. The rest is kept, with tags stripped and entities decoded,
 but its Markdown syntax (such as `**` or `[text](url)`) stays in the text.
 The Markdown parser is super-linear on some inputs, so this bounds the time
 a hostile description can cost a server. If those 500 characters nest quotes or
-lists more than five deep on one line, or hold more than 100 quoted lines or
-100 `[` outside links, none of the description is parsed as Markdown.
+lists more than three deep on one line, or hold more than 100 quoted lines,
+100 `[` outside links, 100 `(` that are not closed, or a table that could have
+over 5,000 cells, none of the description is parsed as Markdown.
 
 The return value is **unescaped plain text**, not HTML-safe text: decoded
 HTML entities can leave literal `<` or `&` characters in the string (for

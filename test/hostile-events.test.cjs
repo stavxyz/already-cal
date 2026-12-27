@@ -4,6 +4,7 @@ const assert = require("node:assert");
 
 // Anyone who can edit a calendar, or invite its owner, writes the event data
 // and descriptions here. None of it may stop the page or run in it.
+let init;
 let enrichEvent;
 let renderDescription;
 let plainTextDescription;
@@ -16,7 +17,7 @@ let renderDetailView;
 
 before(async () => {
   ({ enrichEvent } = await import("../src/data.js"));
-  ({ renderDescription, isSafeLinkUrl } = await import(
+  ({ init, renderDescription, isSafeLinkUrl } = await import(
     "../src/already-cal.js"
   ));
   ({ plainTextDescription } = await import("../src/util/description.js"));
@@ -26,9 +27,15 @@ before(async () => {
   ({ renderDetailView } = await import("../src/views/detail.js"));
 });
 
-afterEach(() => {
+afterEach(async () => {
   document.body.innerHTML = "";
+  await nextPass();
 });
+
+// Lets the time that descriptions may take in one pass start again.
+const nextPass = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+const each = (n, make) => Array.from({ length: n }, (_, i) => make(i)).join("");
 
 describe("names that every object has", () => {
   for (const name of ["constructor", "__proto__", "toString", "valueOf"]) {
@@ -106,6 +113,61 @@ describe("links of an enriched event", () => {
   });
 });
 
+describe("event data of the wrong type", () => {
+  const FIELDS =
+    "id title description location start end image images links tags attachments htmlLink website descriptionFormat _imageAttachments";
+  const WRONG = [
+    {},
+    1,
+    null,
+    "x",
+    [null],
+    [1],
+    [{ url: 1, mimeType: 1, fileUrl: 1, key: 1, value: 1, label: 1 }],
+    [{ url: {}, mimeType: "image/png", fileUrl: {} }],
+  ];
+  const soon = new Date(Date.now() + 600000).toISOString();
+  const events = FIELDS.split(" ").flatMap((field) =>
+    WRONG.map((value) => ({
+      id: "e",
+      title: "T",
+      start: soon,
+      [field]: value,
+    })),
+  );
+
+  for (const view of ["month", "week", "day", "grid", "list"]) {
+    it(`does not keep the ${view} view from showing the other events`, async (t) => {
+      t.mock.method(console, "error", () => {});
+      const good = { id: "good", title: "Good", start: soon };
+      for (const data of [
+        { events: [null, 1, ...events, good] },
+        {
+          items: [
+            null,
+            ...WRONG.map((attachments) => ({ id: "e", attachments })),
+            { id: "good", summary: "Good", start: { dateTime: soon } },
+          ],
+        },
+      ]) {
+        const el = document.createElement("div");
+        document.body.replaceChildren(el);
+        localStorage.clear();
+        init({
+          el,
+          defaultView: view,
+          maxEventsPerDay: 500,
+          pageSize: 500,
+          theme: { layout: "badge" },
+          data: { calendar: { timezone: "UTC" }, ...data },
+        });
+        await nextPass();
+        assert.ok(el.textContent.includes("Good"), el.textContent.slice(0, 80));
+      }
+    });
+  }
+});
+
 describe("helpers for custom layouts", () => {
   it("are exported, and refuse script", () => {
     assert.strictEqual(isSafeLinkUrl("javascript:alert(1)"), false);
@@ -123,9 +185,14 @@ describe("descriptions that would take too long to parse", () => {
       (_, i) => `${">".repeat(32 - i)}a`,
     ).join("\n"),
     "many quote lines": "> a\n".repeat(150),
+    "a wide table with old line ends": `${"a|".repeat(100)}\r${"-|".repeat(100)}\r${"a\r".repeat(100)}`,
     "a wide table": `${"a|".repeat(100)}\n${"-|".repeat(100)}\n${"a\n".repeat(100)}`,
     "unclosed links": "[](".repeat(150),
-    "unclosed emphasis": "*a ".repeat(5000),
+    "unclosed emphasis": "*a ".repeat(1001),
+    "a very long word": "a".repeat(1001),
+    "unclosed parentheses": `![a](${"(".repeat(101)}`,
+    "many addresses": "www.. ".repeat(301),
+    "many links": "[a](b) ".repeat(301),
     "long text": "a ".repeat(5001),
   };
   for (const [label, text] of Object.entries(costly)) {
@@ -136,14 +203,50 @@ describe("descriptions that would take too long to parse", () => {
     });
   }
 
-  it("parses formatting tags without the attributes that make each one unique", () => {
-    // The parser opens every one of them again after each stray closer.
-    const open = (tag) =>
-      Array.from({ length: 200 }, (_, i) => `<${tag} a${i}>`).join("");
-    const html = renderDescription(
-      `${open("strong")}${open("em")}${"</strong>x".repeat(200)}`,
+  const costlyHtml = {
+    "formatting tags that are each different": `${each(200, (i) => `<b a${i}>`)}${"</b>x".repeat(200)}`,
+    "a > in a quoted value of each formatting tag": `<p>${each(400, (i) => `<code class="a>" a${i}>`)}${"<p>a".repeat(400)}`,
+    "deep nesting": "<div>".repeat(4001),
+    "a long text": `<p>${"a ".repeat(25000)}</p>`,
+    "formatting tags that never end": `<p>x</p>${'<b a="'.repeat(3999)}`,
+  };
+  for (const [label, text] of Object.entries(costlyHtml)) {
+    it(`shows HTML with ${label} as plain text`, () => {
+      assert.ok(!/<(?!br>)/.test(renderDescription(`<p>x</p>${text}`)));
+    });
+  }
+
+  it("reads a tag to its end, whatever its attributes hold", () => {
+    const config = { sanitization: { allowedAttrs: { code: ["class"] } } };
+    for (const html of [
+      '<strong title="a > b">x</strong>',
+      "<b title='<i >' a = \"<b >\" / =c d=/>x</b>",
+      '<p>See <a title="<b ">the page</a>, then "Room 4"</p>',
+    ])
+      assert.ok(!renderDescription(html).includes("&gt;"), html);
+    assert.strictEqual(
+      renderDescription('<code class="a > b">x</code>', config),
+      '<code class="a > b">x</code>',
     );
-    assert.ok(html.match(/<(strong|em)>/g).length < 2000);
+  });
+
+  it("shows the rest of a view as plain text once its time is spent", async () => {
+    let now = 0;
+    const { performance } = globalThis;
+    globalThis.performance = { now: () => (now += 600) };
+    try {
+      const html = () => renderDescription("<p>a</p>");
+      await nextPass();
+      assert.deepStrictEqual(
+        [html(), html(), html()],
+        ["<p>a</p>", "<p>a</p>", "a"],
+      );
+      await nextPass();
+      assert.strictEqual(html(), "<p>a</p>");
+    } finally {
+      globalThis.performance = performance;
+      await nextPass();
+    }
   });
 
   it("keeps the breaks of HTML that is shown as plain text", () => {
@@ -161,6 +264,8 @@ describe("descriptions that would take too long to parse", () => {
       assert.ok(html.startsWith("<p><strong>x</strong>"));
       assert.ok(html.length < 200);
     }
+    const lines = renderDescription(`**x** [a](${" \n".repeat(4500)}b`);
+    assert.ok(lines.length < 200);
     // A short run stays as it was written.
     assert.strictEqual(
       renderDescription("**x** 9\u00a0am"),
@@ -201,14 +306,22 @@ describe("descriptions that would take too long to parse", () => {
     );
   });
 
-  it("still renders a long, ordinary description", () => {
+  it("still renders a long, ordinary description", async () => {
     const md = `# Program\n\n${"- **Name**: talk, see [page](https://example.com/a)\n".repeat(120)}\n${"-".repeat(60)}\n\n> > a reply\n> a quote\n`;
     const html = renderDescription(md);
     assert.ok(html.includes("<h1>Program</h1>"));
     assert.strictEqual(html.match(/<strong>/g).length, 120);
     assert.ok(html.includes("<blockquote>"));
+    await nextPass();
+    const talks = "- **9:00** *Ann Lee*, [n](https://example.com/A_(b))\n";
+    assert.strictEqual(
+      renderDescription(talks.repeat(160)).match(/<strong>/g).length,
+      160,
+    );
+    await nextPass();
     const list = `<ul>${'<li><strong>Name</strong> <a href="https://example.com/">page</a></li>'.repeat(120)}</ul>`;
     assert.strictEqual(renderDescription(list), list);
+    await nextPass();
     const schedule =
       "<p><strong>9:00 am</strong> Talk by <em>Ann</em></p>".repeat(400);
     assert.strictEqual(renderDescription(schedule), schedule);

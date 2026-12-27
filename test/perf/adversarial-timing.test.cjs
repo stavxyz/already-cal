@@ -147,8 +147,8 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
     ).join(sep);
   const SLOW = {
     "nested quotes": () => quotes(30, 30, "\n"),
-    "quotes within the depth limit": () => quotes(5, 100, "\nb\n"),
-    "list markers and quotes": () => repeatTo("> - > - a\nb\n", 1200),
+    "quotes within the depth limit": () => quotes(3, 100, "\nb\n"),
+    "list markers and quotes": () => repeatTo("> - > a\nb\n", 1000),
     "unclosed links": () => repeatTo("[](", 299),
     "unclosed emphasis": () => repeatTo("*a ", 2990),
     "open parentheses in a link": () => `![a](${repeatTo("(", 9900)}`,
@@ -156,6 +156,10 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
     "a run of non-breaking spaces": () => `[a](${repeatTo("\u00a0", 9900)}b`,
     "a table with short rows": () =>
       `${"a|".repeat(1200)}\n${"-|".repeat(1200)}\n${"a\n".repeat(1200)}`,
+    "a table with old line ends": () =>
+      `a|${"a|".repeat(1100)}\r${"-|".repeat(1101)}\r${"a\r".repeat(2700)}`,
+    "a run of empty lines": () => `[a](${repeatTo(" \n", 9000)}b`,
+    "formatting tags that never end": () => `<p>${repeatTo('<b a="', 9900)}`,
     "a run of underscores": () => repeatTo("_", 990),
     "long text of unclosed marks": () => repeatTo("*a [](", 9000),
   };
@@ -177,7 +181,7 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
   });
 
   for (const [label, make] of Object.entries(SLOW)) {
-    it(`${label}: under ${LIMIT_MS} ms`, () => {
+    it(`${label}: under ${LIMIT_MS} ms`, async () => {
       const description = `**x**\n\n${make()}`;
       for (const run of [
         () => mod.renderDescription(description),
@@ -188,6 +192,8 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
           const start = performance.now();
           run();
           best = Math.min(best, performance.now() - start);
+          // Without this, the runs after a slow one are cut short.
+          await new Promise((resolve) => setTimeout(resolve));
         }
         assert.ok(best < LIMIT_MS, `${best.toFixed(0)} ms`);
       }

@@ -262,6 +262,10 @@ sanitization: {
 }
 ```
 
+`noscript` is dropped even when `allowedTags` lists it.
+
+`allowedUrlSchemes.a` (default `http`, `https`, `mailto`, and `tel`) also applies to an event's links, its attachments, and its "Details" link. One with any other scheme is not shown; a relative URL always is.
+
 ## Callbacks
 
 ### `onEventClick(event, viewName)`

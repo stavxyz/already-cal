@@ -12,3 +12,4 @@ global.localStorage = dom.window.localStorage;
 global.navigator = dom.window.navigator;
 global.CustomEvent = dom.window.CustomEvent;
 global.Node = dom.window.Node;
+global.Element = dom.window.Element;

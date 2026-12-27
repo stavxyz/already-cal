@@ -4,6 +4,7 @@ const assert = require("node:assert");
 
 let sanitizeHtml;
 let renderDescription;
+let isSafeLinkUrl;
 let DEFAULT_ALLOWED_TAGS;
 let DEFAULT_ALLOWED_ATTRS;
 let DEFAULT_ALLOWED_URL_SCHEMES;
@@ -13,6 +14,7 @@ before(async () => {
   const mod = await import("../../src/util/description.js");
   sanitizeHtml = mod.sanitizeHtml;
   renderDescription = mod.renderDescription;
+  isSafeLinkUrl = mod.isSafeLinkUrl;
   DEFAULT_ALLOWED_TAGS = mod.DEFAULT_ALLOWED_TAGS;
   DEFAULT_ALLOWED_ATTRS = mod.DEFAULT_ALLOWED_ATTRS;
   DEFAULT_ALLOWED_URL_SCHEMES = mod.DEFAULT_ALLOWED_URL_SCHEMES;
@@ -36,6 +38,101 @@ describe("sanitizeHtml parsing", () => {
     t.after(() => Object.defineProperty(proto, "innerHTML", original));
     assert.strictEqual(sanitizeHtml("<p>a</p><hr>"), "<p>a</p>");
     assert.deepStrictEqual(windows, [null]);
+  });
+});
+
+describe("sanitizeHtml and noscript", () => {
+  it("drops noscript even when the config allows it", () => {
+    assert.strictEqual(
+      sanitizeHtml("<p>a</p><noscript><p>b</p></noscript>", {
+        sanitization: { allowedTags: ["p", "noscript"] },
+      }),
+      "<p>a</p>",
+    );
+  });
+});
+
+describe("isSafeLinkUrl", () => {
+  for (const [url, expected] of [
+    ["https://example.com/a", true],
+    ["mailto:a@example.com", true],
+    ["/files/a.pdf", true],
+    ["javascript:x()", false],
+    ["\u0001java\tscript:x()", false],
+    ["data:text/html,x", false],
+    ["", false],
+    [undefined, false],
+  ]) {
+    it(`${expected ? "accepts" : "refuses"} ${JSON.stringify(url)}`, () => {
+      assert.strictEqual(isSafeLinkUrl(url), expected);
+    });
+  }
+
+  it("uses the schemes the config allows for links", () => {
+    const config = { sanitization: { allowedUrlSchemes: { a: ["webcal"] } } };
+    assert.strictEqual(isSafeLinkUrl("webcal://example.com", config), true);
+    assert.strictEqual(isSafeLinkUrl("https://example.com", config), false);
+  });
+});
+
+describe("sanitizeHtml on a form whose controls replace its properties", () => {
+  // In a browser, <input name="nodeType"> makes form.nodeType the input, or a
+  // list when two controls share the name. jsdom does not do that, so the
+  // replaced members are defined here.
+  // test/browser/description-handlers.cjs checks browsers.
+  function replaceFormMembers(t, names) {
+    const proto = window.HTMLFormElement.prototype;
+    for (const name of names) {
+      Object.defineProperty(proto, name, {
+        configurable: true,
+        get: () => document.querySelectorAll("input"),
+      });
+    }
+    t.after(() => {
+      for (const name of names) delete proto[name];
+    });
+  }
+
+  for (const name of [
+    "nodeType",
+    "nodeName",
+    "tagName",
+    "firstChild",
+    "nextSibling",
+  ]) {
+    it(`cleans the form when ${name} is replaced`, (t) => {
+      replaceFormMembers(t, [name]);
+      assert.strictEqual(
+        sanitizeHtml(
+          'a<form onclick="x()"><img src="/i.png" onerror="x()"><em>b</em></form><form></form><hr>c',
+        ),
+        'a<img src="/i.png"><em>b</em>c',
+      );
+    });
+  }
+
+  it("cleans a form that the config allows", (t) => {
+    replaceFormMembers(t, [
+      "attributes",
+      "firstChild",
+      "getAttribute",
+      "insertBefore",
+      "removeAttribute",
+      "removeChild",
+      "setAttribute",
+    ]);
+    assert.strictEqual(
+      sanitizeHtml(
+        '<form id="f" onclick="x()"><u>a</u><img src="/i.png" onerror="x()"><script>x()</script></form>',
+        {
+          sanitization: {
+            allowedTags: ["form", "img"],
+            allowedAttrs: { form: ["id"] },
+          },
+        },
+      ),
+      '<form id="f">a<img src="/i.png"></form>',
+    );
   });
 });
 

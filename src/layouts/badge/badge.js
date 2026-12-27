@@ -1,5 +1,5 @@
 import { formatEventWhen } from "../../util/dates.js";
-import { renderDescription } from "../../util/description.js";
+import { isSafeLinkUrl, renderDescription } from "../../util/description.js";
 import { createElement, createTagPills } from "../../views/helpers.js";
 import {
   buildBadge,
@@ -83,7 +83,7 @@ export function render(event, options) {
 
   // Action footer: the Google event page, under its honest name. The native
   // RSVP button is a decoration the views add (src/ui/rsvp-form.js).
-  if (event.htmlLink) {
+  if (isSafeLinkUrl(event.htmlLink, options.config)) {
     const actions = createElement("div", "already-card__footer");
     const details = createElement("a", "already-card__action already-control", {
       href: event.htmlLink,

@@ -2,16 +2,36 @@ require("./setup-dom.cjs");
 const { describe, it, before, after, afterEach } = require("node:test");
 const assert = require("node:assert");
 
-let eventHref, parseHash, onHashChange, getInitialView;
+let eventHref, parseHash, onHashChange, getInitialView, setView;
 before(async () => {
-  ({ eventHref, parseHash, onHashChange, getInitialView } = await import(
-    "../src/router.js"
-  ));
+  ({ eventHref, parseHash, onHashChange, getInitialView, setView } =
+    await import("../src/router.js"));
 });
 afterEach(() => {
   // replaceState, not `location.hash = ""`: the latter leaves a trailing `#`
   // and queues a hashchange task that would reach a later async test.
   window.history.replaceState({}, "", window.location.pathname);
+});
+
+describe("without storage", () => {
+  it("shows the default view and still changes view", () => {
+    const storage = Object.getOwnPropertyDescriptor(global, "localStorage");
+    Object.defineProperty(global, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("Access is denied for this document.");
+      },
+    });
+    try {
+      assert.deepStrictEqual(getInitialView("list", ["list"], {}), {
+        view: "list",
+      });
+      setView("grid", {});
+      assert.strictEqual(window.location.hash, "#grid");
+    } finally {
+      Object.defineProperty(global, "localStorage", storage);
+    }
+  });
 });
 
 describe("eventHref", () => {

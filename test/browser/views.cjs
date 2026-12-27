@@ -38,6 +38,7 @@ const HOSTILE = [
   "<div>".repeat(4000),
   "<p>" + "<em><code><strong>".repeat(3) + "<p>a".repeat(4900),
   "#already:constructor:x",
+  `<p>${each(250, (i) => `<b a=${each(8, (bit) => ((i >> bit) & 1 ? "A" : "a"))}>`)}${"<p>a".repeat(1100)}`,
 ];
 
 /** Runs in the page: resolves to the render time and what is on the page. */

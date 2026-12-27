@@ -27,7 +27,7 @@ const STARTS = {
 const PIECES = {
   markdown:
     ' |\u00a0|\t|\n|\r|a|1|(|)|\\|&|<|>|-|=|"|:|.|/|#|_|*|`|~|!|[|]|_a|a* |a@|www.|a@a.|[]|](|\n- |\n>|\r\n|&a|<a',
-  html: "<b>|<i>|</b>|</i>|<b a>|<p>|</p>|<div>|</div>|<a>|</a>|<li>|<td>|<table>|</table>|<b |<a |a0 |a=\"|'|x|&#32;|&lt;|<!--|-->|<svg>|</svg>|<button>|</button>",
+  html: "<b>|<i>|<b a=b>|<b a=B>|</b>|</i>|<b a>|<p>|</p>|<div>|</div>|<a>|</a>|<li>|<td>|<table>|</table>|<b |<a |a0 |a=\"|'|x|&#32;|&lt;|<!--|-->|<svg>|</svg>|<button>|</button>",
 };
 const split = (list) => list.split("|");
 const pick = (list) => list[Math.floor(Math.random() * list.length)];

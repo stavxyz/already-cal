@@ -118,6 +118,7 @@ describe("event data of the wrong type", () => {
     "id title description location start end image images links tags attachments htmlLink website descriptionFormat _imageAttachments";
   const WRONG = [
     {},
+    { toString: null },
     1,
     null,
     "x",
@@ -203,7 +204,10 @@ describe("descriptions that would take too long to parse", () => {
     });
   }
 
+  const spelling = (i) => each(8, (bit) => ((i >> bit) & 1 ? "A" : "a"));
   const costlyHtml = {
+    "formatting tags that differ in letter case": `<p>${each(250, (i) => `<b a=${spelling(i)}>`)}${"<p>a".repeat(1100)}`,
+    "a great many comments": `${"<div>".repeat(500)}${"<!>".repeat(4000)}`,
     "formatting tags that are each different": `${each(200, (i) => `<b a${i}>`)}${"</b>x".repeat(200)}`,
     "a > in a quoted value of each formatting tag": `<p>${each(400, (i) => `<code class="a>" a${i}>`)}${"<p>a".repeat(400)}`,
     "deep nesting": "<div>".repeat(4001),
@@ -307,7 +311,7 @@ describe("descriptions that would take too long to parse", () => {
   });
 
   it("still renders a long, ordinary description", async () => {
-    const md = `# Program\n\n${"- **Name**: talk, see [page](https://example.com/a)\n".repeat(120)}\n${"-".repeat(60)}\n\n> > a reply\n> a quote\n`;
+    const md = `# Program\n\n${"- **Name**: talk, see [page](https://example.com/a)\n".repeat(120)}\n${"-".repeat(60)}\n\n* * * * * *\n\n- - - - -\n\n> > a reply\n> a quote\n`;
     const html = renderDescription(md);
     assert.ok(html.includes("<h1>Program</h1>"));
     assert.strictEqual(html.match(/<strong>/g).length, 120);

@@ -573,8 +573,9 @@ const QUOTE_LINE_RE = new RegExp(
   `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
   "gm",
 );
+// A divider such as `* * * * *` is not a nested list.
 const NESTED_LINE_RE = new RegExp(
-  `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+  `^(?![ \\t]*([-*])(?:[ \\t]*\\1){2,}[ \\t]*$)(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
   "m",
 );
 
@@ -608,9 +609,9 @@ function isCostlyMarkdown(text) {
 }
 
 /** The text with the line ends marked reads it with, long runs of empty lines
- *  as one, and long runs of spaces within a line as at most 100 plain ones. marked's link
- *  rule tries every way to split such a run, in two places for plain spaces
- *  and in three for others, such as non-breaking ones. */
+ *  as one, and long runs of spaces within a line as at most 100 plain ones.
+ *  marked's link rule tries every way to split such a run, in two places for
+ *  plain spaces and in three for others, such as non-breaking ones. */
 function plainSpaces(text) {
   return text
     .replace(/\r\n?/g, "\n")
@@ -659,13 +660,14 @@ function tagEnd(html, at) {
 
 /** Whether the HTML could take long enough to parse to stall the page. */
 function isCostlyHtml(html) {
-  const tags = html.match(/<[a-z/]/gi)?.length ?? 0;
+  const tags = html.match(/<[a-z/!?]/gi)?.length ?? 0;
   if (html.length > MAX_HTML_LENGTH || tags > MAX_HTML_TAGS) return true;
   const kinds = new Set();
   for (const { 0: open, index } of html.matchAll(FORMATTING_TAG_RE)) {
     const at = index + open.length;
     const end = open.toLowerCase() === "<a" ? at : tagEnd(html, at);
-    kinds.add(html.slice(index, end).toLowerCase());
+    // Only the name: `a=x` and `a=X` make two different elements.
+    kinds.add(open.toLowerCase() + html.slice(at, end));
     if (tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS) return true;
   }
   return false;

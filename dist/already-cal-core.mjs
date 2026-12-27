@@ -3102,7 +3102,7 @@ function stripHtml(html2) {
   return stripScriptStyle(html2).replace(BLOCK_TAG_RE, " ").replace(TAG_RE2, "");
 }
 var MARKDOWN_PARSE_LIMIT = 500;
-var MAX_MARKDOWN_LENGTH = 2e4;
+var MAX_MARKDOWN_LENGTH = 1e4;
 var MAX_BRACKETS = 300;
 var MAX_MARK_CHARS = 1e3;
 var MAX_QUOTE_LINES = 100;
@@ -3120,7 +3120,14 @@ function isCostlyMarkdown(text) {
   const count = (re) => text.match(re)?.length ?? 0;
   return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || NESTED_LINE_RE.test(text);
 }
-function markdownToHtmlBounded(text) {
+function plainSpaces(text) {
+  return text.replace(
+    /[^\S\n]{9,}/g,
+    (run) => " ".repeat(Math.min(run.length, 100))
+  );
+}
+function markdownToHtmlBounded(source) {
+  const text = plainSpaces(source);
   if (isCostlyMarkdown(text.slice(0, MARKDOWN_PARSE_LIMIT))) {
     return escapeNonTagLt(text);
   }
@@ -3433,7 +3440,7 @@ function enrichEvent(event, config) {
   let description = event.description || "";
   let image = event.image || null;
   let images = event.images && event.images.length > 0 ? event.images : [];
-  let links = event.links && event.links.length > 0 ? event.links : [];
+  let links = Array.isArray(event.links) ? event.links : [];
   const flags = {};
   for (const field of FLAG_FIELDS.values())
     flags[field] = event[field] || false;
@@ -3476,7 +3483,7 @@ function enrichEvent(event, config) {
     description = result.description;
     tokenSet.addAll(result.tokens);
   }
-  let attachments = event.attachments && event.attachments.length > 0 ? event.attachments : [];
+  let attachments = Array.isArray(event.attachments) ? event.attachments : [];
   if (description) {
     const result = extractAttachmentTokens(description, config);
     if (result.tokens.length > 0) {
@@ -3537,7 +3544,7 @@ function enrichEvent(event, config) {
   };
 }
 function getImagesFromAttachments(attachments) {
-  if (!attachments) return [];
+  if (!Array.isArray(attachments)) return [];
   return attachments.filter((a) => a.mimeType?.startsWith("image/")).map((a) => normalizeImageUrl(a.fileUrl || a.url)).filter(Boolean);
 }
 function enrichGoogleEvent(item, config) {

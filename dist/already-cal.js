@@ -3701,10 +3701,7 @@ ${text}</tr>
   }
   var BLOCK_TAG_RE = /<\/?(?:br|p|div|li|ul|ol|tr|td|h[1-6]|blockquote|hr)\b[^<>]*>/gi;
   var TAG_RE2 = /<[^<>]*>/g;
-  function stripHtml(html2) {
-    return stripScriptStyle(html2).replace(BLOCK_TAG_RE, " ").replace(TAG_RE2, "");
-  }
-  var MAX_MARKDOWN_LENGTH = 2e4;
+  var MAX_MARKDOWN_LENGTH = 1e4;
   var MAX_BRACKETS = 300;
   var MAX_MARK_CHARS = 1e3;
   var MAX_QUOTE_LINES = 100;
@@ -3722,17 +3719,33 @@ ${text}</tr>
     const count = (re) => text.match(re)?.length ?? 0;
     return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || NESTED_LINE_RE.test(text);
   }
-  var MAX_HTML_ELEMENTS = 1e5;
-  var FORMATTING_TAG_RE = /<(\/?)(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/>]/gi;
+  function plainSpaces(text) {
+    return text.replace(
+      /[^\S\n]{9,}/g,
+      (run) => " ".repeat(Math.min(run.length, 100))
+    );
+  }
+  var MAX_HTML_ELEMENTS = 5e4;
+  var FORMATTING_TAG_RE = /<(b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/][^>]*>/gi;
+  function dropFormattingAttrs(html2, allowedAttrs) {
+    const end = html2.lastIndexOf(">") + 1;
+    return html2.slice(0, end).replace(
+      FORMATTING_TAG_RE,
+      (tag2, name) => Object.hasOwn(allowedAttrs, name.toLowerCase()) ? tag2 : `<${name}>`
+    ) + html2.slice(end);
+  }
   function isCostlyHtml(html2) {
-    let opened = 0;
-    let closed = 0;
-    for (const [, slash] of html2.matchAll(FORMATTING_TAG_RE)) {
-      if (slash) closed++;
-      else opened++;
-    }
+    const kinds = new Set(
+      html2.match(
+        /<(?:b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?:[\s/][^>]*)?>/gi
+      )
+    );
     const tags = html2.match(/<[a-z/]/gi)?.length ?? 0;
-    return opened * (tags - opened - closed) > MAX_HTML_ELEMENTS;
+    return tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS;
+  }
+  function textOfHtml(html2) {
+    const lines = stripScriptStyle(html2).replace(/\s+/g, " ").replace(BLOCK_TAG_RE, "\n").replace(TAG_RE2, "");
+    return decodeHtmlEntities(lines).replace(/ *\n[ \n]*/g, "\n").trim();
   }
   function escapedText(text) {
     return escapeHtml(text).replace(/\n/g, "<br>");
@@ -3743,15 +3756,16 @@ ${text}</tr>
     if (format === "plain") return escapedText(text);
     try {
       if (format === "html" || !isCostlyMarkdown(text)) {
-        const html2 = format === "html" ? text : marked.parse(text);
+        const html2 = dropFormattingAttrs(
+          format === "html" ? text : marked.parse(plainSpaces(text)),
+          config?.sanitization?.allowedAttrs ?? {}
+        );
         if (!isCostlyHtml(html2)) return sanitizeHtml(html2, config);
       }
     } catch (err) {
       console.warn("already-cal: description shown as plain text:", err);
     }
-    return escapedText(
-      format === "html" ? decodeHtmlEntities(stripHtml(text)).trim() : text
-    );
+    return escapedText(format === "html" ? textOfHtml(text) : text);
   }
 
   // src/util/directives.js
@@ -4067,7 +4081,7 @@ ${text}</tr>
     let description = event.description || "";
     let image = event.image || null;
     let images = event.images && event.images.length > 0 ? event.images : [];
-    let links = event.links && event.links.length > 0 ? event.links : [];
+    let links = Array.isArray(event.links) ? event.links : [];
     const flags = {};
     for (const field2 of FLAG_FIELDS.values())
       flags[field2] = event[field2] || false;
@@ -4110,7 +4124,7 @@ ${text}</tr>
       description = result.description;
       tokenSet.addAll(result.tokens);
     }
-    let attachments = event.attachments && event.attachments.length > 0 ? event.attachments : [];
+    let attachments = Array.isArray(event.attachments) ? event.attachments : [];
     if (description) {
       const result = extractAttachmentTokens(description, config);
       if (result.tokens.length > 0) {
@@ -4179,7 +4193,7 @@ ${text}</tr>
     return transformGoogleEvents(data, config);
   }
   function getImagesFromAttachments(attachments) {
-    if (!attachments) return [];
+    if (!Array.isArray(attachments)) return [];
     return attachments.filter((a) => a.mimeType?.startsWith("image/")).map((a) => normalizeImageUrl(a.fileUrl || a.url)).filter(Boolean);
   }
   function enrichGoogleEvent(item, config) {
@@ -7538,7 +7552,7 @@ ${text}</tr>
       );
     }
     function handleMessage(event) {
-      if (event.source === window.parent && event.data && typeof event.data === "object" && !Array.isArray(event.data) && event.data.type === "already:config" && event.data.config && typeof event.data.config === "object" && !Array.isArray(event.data.config)) {
+      if ((event.source === window.parent || event.source === window) && event.data && typeof event.data === "object" && !Array.isArray(event.data) && event.data.type === "already:config" && event.data.config && typeof event.data.config === "object" && !Array.isArray(event.data.config)) {
         instance.setConfig(event.data.config);
       }
     }

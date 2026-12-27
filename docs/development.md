@@ -84,6 +84,7 @@ test/
 ├── set-config.test.cjs     # setConfig() and destroy() lifecycle tests
 ├── postmessage.test.cjs    # postMessage listener tests
 ├── a11y/cards.test.cjs     # axe-core over every layout and view (see Accessibility check)
+├── browser/                # Hostile descriptions in browsers; not part of npm test
 └── ...                     # Mirrors src/ structure (directives, links, images, etc.)
 ```
 

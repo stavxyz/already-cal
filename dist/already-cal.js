@@ -28,8 +28,10 @@ var Already = (() => {
     THEMES: () => THEMES,
     _instance: () => _instance,
     init: () => init,
+    isSafeLinkUrl: () => isSafeLinkUrl,
     registerLayout: () => registerLayout,
     registerTheme: () => registerTheme,
+    renderDescription: () => renderDescription,
     rsvpViaFetch: () => rsvpViaFetch,
     setConfig: () => setConfig
   });
@@ -532,6 +534,53 @@ var Already = (() => {
     trade: "\u2122",
     deg: "\xB0"
   });
+  var ENTITY_RE = /&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi;
+  var WIN1252_C1_REPLACEMENTS = /* @__PURE__ */ new Map([
+    [128, 8364],
+    [130, 8218],
+    [131, 402],
+    [132, 8222],
+    [133, 8230],
+    [134, 8224],
+    [135, 8225],
+    [136, 710],
+    [137, 8240],
+    [138, 352],
+    [139, 8249],
+    [140, 338],
+    [142, 381],
+    [145, 8216],
+    [146, 8217],
+    [147, 8220],
+    [148, 8221],
+    [149, 8226],
+    [150, 8211],
+    [151, 8212],
+    [152, 732],
+    [153, 8482],
+    [154, 353],
+    [155, 8250],
+    [156, 339],
+    [158, 382],
+    [159, 376]
+  ]);
+  function decodeHtmlEntities(text) {
+    if (!text) return text;
+    return text.replace(ENTITY_RE, (match, body) => {
+      if (body[0] === "#") {
+        const isHex = body[1]?.toLowerCase() === "x";
+        const codePoint = isHex ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+        if (!Number.isInteger(codePoint) || codePoint === 0 || codePoint > 1114111 || codePoint >= 55296 && codePoint <= 57343) {
+          return "\uFFFD";
+        }
+        return String.fromCodePoint(
+          WIN1252_C1_REPLACEMENTS.get(codePoint) ?? codePoint
+        );
+      }
+      const decoded = NAMED_ENTITIES[body];
+      return decoded === void 0 ? match : decoded;
+    });
+  }
 
   // src/util/sanitize.js
   var ESC_MAP = {
@@ -1088,7 +1137,7 @@ var Already = (() => {
     const ext = getPathExtension(url);
     if (ext) {
       if (IMAGE_EXTENSIONS.has(ext)) return null;
-      if (EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
+      if (Object.hasOwn(EXTENSION_MAP, ext)) return EXTENSION_MAP[ext];
       return null;
     }
     const driveMatch = url.match(DRIVE_ID_PATTERN);
@@ -1206,7 +1255,7 @@ var Already = (() => {
     return m ? commentEnd(text, pos + m[0].length) : -1;
   }
   var BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-  var OPENER_AT_END_RE = /<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>\s*$/i;
+  var OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
   var CLOSERS = /* @__PURE__ */ new Map();
   function lineBreakAt(text, pos) {
     BREAK_AT_RE.lastIndex = pos;
@@ -1223,22 +1272,43 @@ var Already = (() => {
     const m = re.exec(text);
     return m ? m[0].length : 0;
   }
+  var KeptText = class {
+    #pieces = [];
+    // Indexes of the pieces that are not only whitespace.
+    #solid = [];
+    add(piece) {
+      if (piece === "") return;
+      if (/\S/.test(piece)) this.#solid.push(this.#pieces.length);
+      this.#pieces.push(piece);
+    }
+    /** Name of the block-level element whose opening tag, with nothing but
+     *  whitespace after it, ends the text, or null. */
+    openerAtEnd() {
+      const last = this.#pieces[this.#solid.at(-1)];
+      const m = last === void 0 ? null : OPENER_RE.exec(last);
+      if (!m || last.endsWith("/>")) return null;
+      const name = m[1].toLowerCase();
+      return BLOCK_TAGS.has(name) ? name : null;
+    }
+    /** Remove that opening tag and the whitespace after it. */
+    dropOpener() {
+      this.#pieces.length = this.#solid.pop();
+    }
+    toString() {
+      return this.#pieces.join("");
+    }
+  };
   function dropEmptyWrappers(out, text, i) {
     for (; ; ) {
-      const lt = out.lastIndexOf("<");
-      if (lt === -1) return { out, i };
-      const m = OPENER_AT_END_RE.exec(out.slice(lt));
-      if (!m || m[0].endsWith("/>")) return { out, i };
-      const name = m[1].toLowerCase();
-      if (!BLOCK_TAGS.has(name)) return { out, i };
-      const closing = closingTagAt(text, i, name);
-      if (!closing) return { out, i };
-      out = out.slice(0, lt);
+      const name = out.openerAtEnd();
+      const closing = name ? closingTagAt(text, i, name) : 0;
+      if (!closing) return i;
+      out.dropOpener();
       i += closing;
     }
   }
   function removeComments(text) {
-    let out = "";
+    const out = new KeptText();
     let i = 0;
     let lineStart = true;
     while (i <= text.length) {
@@ -1254,14 +1324,14 @@ var Already = (() => {
       BREAK_RE.lastIndex = i;
       const m = BREAK_RE.exec(text);
       if (!m) {
-        out += text.slice(i);
+        out.add(text.slice(i));
         break;
       }
-      out += text.slice(i, m.index);
+      out.add(text.slice(i, m.index));
       const after = m.index + m[0].length;
       const end = m[0] === "\n" ? -1 : commentAt(text, after);
       if (end === -1) {
-        out += m[0];
+        out.add(m[0]);
         i = after;
         lineStart = true;
         continue;
@@ -1275,16 +1345,16 @@ var Already = (() => {
       if (!m[1] && !m[0].endsWith("/>")) {
         const closing = closingTagAt(text, end + taken, m[2]);
         if (closing) {
-          ({ out, i } = dropEmptyWrappers(out, text, end + taken + closing));
+          i = dropEmptyWrappers(out, text, end + taken + closing);
           lineStart = false;
           continue;
         }
       }
-      out += m[0];
+      out.add(m[0]);
       i = end + taken;
       lineStart = taken > 0;
     }
-    return out;
+    return out.toString();
   }
   function stripComments(description) {
     if (!description) return "";
@@ -3562,6 +3632,10 @@ ${text}</tr>
         removeAttribute.call(element, attr.name);
       }
     }
+    const target = getAttribute.call(element, "target");
+    if (tag2 === "a" && target !== null && target.toLowerCase() !== "_self") {
+      setAttribute.call(element, "target", "_blank");
+    }
     if (tag2 === "a" && (getAttribute.call(element, "target") || "").toLowerCase() === "_blank") {
       setAttribute.call(
         element,
@@ -3600,17 +3674,84 @@ ${text}</tr>
       child = next;
     }
   }
+  var SCRIPT_STYLE_OPEN_RE = /<(script|style)\b[^<>]*>/gi;
+  function stripScriptStyle(html2) {
+    const lower = html2.toLowerCase();
+    let out = "";
+    let cursor = 0;
+    SCRIPT_STYLE_OPEN_RE.lastIndex = 0;
+    let match = SCRIPT_STYLE_OPEN_RE.exec(html2);
+    while (match !== null) {
+      const name = match[1].toLowerCase();
+      const openEnd = SCRIPT_STYLE_OPEN_RE.lastIndex;
+      const closerIdx = lower.indexOf(`</${name}`, openEnd);
+      if (closerIdx === -1) {
+        out += html2.slice(cursor, match.index);
+        cursor = html2.length;
+        break;
+      }
+      const closeTagEnd = html2.indexOf(">", closerIdx);
+      const afterClose = closeTagEnd === -1 ? html2.length : closeTagEnd + 1;
+      out += html2.slice(cursor, match.index);
+      cursor = afterClose;
+      SCRIPT_STYLE_OPEN_RE.lastIndex = cursor;
+      match = SCRIPT_STYLE_OPEN_RE.exec(html2);
+    }
+    return out + html2.slice(cursor);
+  }
+  var BLOCK_TAG_RE = /<\/?(?:br|p|div|li|ul|ol|tr|td|h[1-6]|blockquote|hr)\b[^<>]*>/gi;
+  var TAG_RE2 = /<[^<>]*>/g;
+  function stripHtml(html2) {
+    return stripScriptStyle(html2).replace(BLOCK_TAG_RE, " ").replace(TAG_RE2, "");
+  }
+  var MAX_MARKDOWN_LENGTH = 2e4;
+  var MAX_BRACKETS = 300;
+  var MAX_MARK_CHARS = 1e3;
+  var MAX_QUOTE_LINES = 100;
+  var MAX_LINE_NESTING = 5;
+  var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
+  var QUOTE_LINE_RE = new RegExp(
+    `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
+    "gm"
+  );
+  var NESTED_LINE_RE = new RegExp(
+    `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+    "m"
+  );
+  function isCostlyMarkdown(text) {
+    const count = (re) => text.match(re)?.length ?? 0;
+    return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || NESTED_LINE_RE.test(text);
+  }
+  var MAX_HTML_ELEMENTS = 1e5;
+  var FORMATTING_TAG_RE = /<(\/?)(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/>]/gi;
+  function isCostlyHtml(html2) {
+    let opened = 0;
+    let closed = 0;
+    for (const [, slash] of html2.matchAll(FORMATTING_TAG_RE)) {
+      if (slash) closed++;
+      else opened++;
+    }
+    const tags = html2.match(/<[a-z/]/gi)?.length ?? 0;
+    return opened * (tags - opened - closed) > MAX_HTML_ELEMENTS;
+  }
+  function escapedText(text) {
+    return escapeHtml(text).replace(/\n/g, "<br>");
+  }
   function renderDescription(text, config) {
     if (!text) return "";
     const format = detectFormat(text);
-    switch (format) {
-      case "html":
-        return sanitizeHtml(text, config);
-      case "markdown":
-        return sanitizeHtml(marked.parse(text), config);
-      default:
-        return escapeHtml(text).replace(/\n/g, "<br>");
+    if (format === "plain") return escapedText(text);
+    try {
+      if (format === "html" || !isCostlyMarkdown(text)) {
+        const html2 = format === "html" ? text : marked.parse(text);
+        if (!isCostlyHtml(html2)) return sanitizeHtml(html2, config);
+      }
+    } catch (err) {
+      console.warn("already-cal: description shown as plain text:", err);
     }
+    return escapedText(
+      format === "html" ? decodeHtmlEntities(stripHtml(text)).trim() : text
+    );
   }
 
   // src/util/directives.js
@@ -3751,7 +3892,7 @@ ${text}</tr>
     const type = body.slice(0, colonIdx).toLowerCase();
     const value = body.slice(colonIdx + 1);
     if (!value) return null;
-    const platform = DIRECTIVE_PLATFORMS[type];
+    const platform = Object.hasOwn(DIRECTIVE_PLATFORMS, type) ? DIRECTIVE_PLATFORMS[type] : null;
     if (platform) {
       return {
         canonicalId: `${platform.canonicalPrefix}:${value}`,
@@ -4013,6 +4154,7 @@ ${text}</tr>
       (t) => t.key === "website" && isHttpString(t.value)
     );
     const website = isHttpString(event.website) ? event.website : existingWebsiteTag ? existingWebsiteTag.value : directiveWebsite ? directiveWebsite.metadata.value : firstPlainUrl(description);
+    const isSafe = (item) => isSafeLinkUrl(item?.url, config);
     const { _imageAttachments, ...rest } = event;
     return {
       ...rest,
@@ -4020,12 +4162,12 @@ ${text}</tr>
       descriptionFormat,
       image,
       images,
-      links,
+      links: links.filter(isSafe),
       website,
-      attachments,
+      attachments: attachments.filter(isSafe),
       tags,
       ...flags,
-      htmlLink: event.htmlLink || ""
+      htmlLink: isSafeLinkUrl(event.htmlLink, config) ? event.htmlLink : ""
     };
   }
   async function fetchGoogleCalendar({ apiKey, calendarId, maxResults = 50 }, config) {
@@ -5706,11 +5848,11 @@ ${text}</tr>
       }
       return;
     }
-    const pastLink = hasPastEvents ? `<button class="already-empty-past-link" onclick="this.dispatchEvent(new CustomEvent('already:show-past', { bubbles: true }))">${showPastEvents}</button>` : "";
+    const pastLink = hasPastEvents ? `<button class="already-empty-past-link" onclick="this.dispatchEvent(new CustomEvent('already:show-past', { bubbles: true }))">${escapeHtml(showPastEvents)}</button>` : "";
     container.innerHTML = `
     <div class="already-empty">
       <div class="already-empty-icon">\u{1F4C5}</div>
-      <p>${noUpcomingEvents}</p>
+      <p>${escapeHtml(noUpcomingEvents)}</p>
       ${pastLink}
     </div>`;
     if (hasPastEvents) {
@@ -5733,8 +5875,8 @@ ${text}</tr>
     }
     container.innerHTML = `
     <div class="already-error">
-      <p>${couldNotLoad}</p>
-      <button class="already-error-retry">${retry}</button>
+      <p>${escapeHtml(couldNotLoad)}</p>
+      <button class="already-error-retry">${escapeHtml(retry)}</button>
     </div>`;
     container.querySelector(".already-error-retry")?.addEventListener("click", onRetry);
   }
@@ -5932,7 +6074,8 @@ ${text}</tr>
     const i18n = config?.i18n || {};
     const viewLabels = { ...DEFAULT_VIEW_LABELS, ...i18n.viewLabels };
     const mobileHiddenViews = config?.mobileHiddenViews || ["week"];
-    const filtered = isMobile ? views.filter((v) => !mobileHiddenViews.includes(v)) : views;
+    const known = views.filter((v) => VALID_VIEWS.includes(v));
+    const filtered = isMobile ? known.filter((v) => !mobileHiddenViews.includes(v)) : known;
     const bar = document.createElement("div");
     bar.className = "already-view-selector";
     bar.setAttribute("role", "tablist");
@@ -6222,8 +6365,9 @@ ${text}</tr>
 
   // src/views/lightbox.js
   var currentClose = null;
-  function openLightbox(images, startIndex, altText) {
-    if (!images || images.length === 0) return;
+  function openLightbox(allImages, startIndex, altText) {
+    if (!allImages || allImages.length === 0) return;
+    const images = [...allImages];
     if (currentClose) currentClose();
     const previousFocus = document.activeElement;
     const savedOverflow = document.body.style.overflow;
@@ -6243,8 +6387,9 @@ ${text}</tr>
     img.setAttribute("role", "button");
     img.setAttribute("aria-label", "Close image viewer");
     img.onerror = () => {
-      if (images.length > 1) {
-        goTo(current + 1);
+      images.splice(current, 1);
+      if (images.length > 0) {
+        goTo(current);
       } else {
         close();
       }
@@ -6346,7 +6491,8 @@ ${text}</tr>
     imgEl.alt = altText;
     imgEl.setAttribute("loading", "lazy");
     imgEl.onerror = () => {
-      loadedImages = loadedImages.filter((u) => u !== imgEl.src);
+      const failed = loadedImages[current];
+      loadedImages = loadedImages.filter((u) => u !== failed);
       if (loadedImages.length === 0) {
         gallery.closest(".already-detail-image")?.remove();
         return;
@@ -7286,7 +7432,7 @@ ${text}</tr>
       });
       removeHrefRefresh = keepEventHrefsCurrent(el);
       postReadyToParent(
-        true ? "0.14.7" : "unknown"
+        true ? "0.15.0" : "unknown"
       );
       if (window.parent !== window && document.referrer) {
         const tryAdmitInteraction = makeThrottle({
@@ -7338,12 +7484,13 @@ ${text}</tr>
         }
       }
       if (newConfig.views !== void 0) {
-        if (Array.isArray(newConfig.views) && newConfig.views.length > 0) {
-          config.views = newConfig.views;
+        const views = Array.isArray(newConfig.views) ? newConfig.views.filter((v) => VALID_VIEWS.includes(v)) : [];
+        if (views.length > 0) {
+          config.views = views;
           needsRerender = true;
         } else {
           console.warn(
-            "already-cal: views must be a non-empty array, got:",
+            "already-cal: views must be an array with at least one known view, got:",
             newConfig.views
           );
         }
@@ -7391,7 +7538,7 @@ ${text}</tr>
       );
     }
     function handleMessage(event) {
-      if (event.data && typeof event.data === "object" && !Array.isArray(event.data) && event.data.type === "already:config" && event.data.config && typeof event.data.config === "object" && !Array.isArray(event.data.config)) {
+      if (event.source === window.parent && event.data && typeof event.data === "object" && !Array.isArray(event.data) && event.data.type === "already:config" && event.data.config && typeof event.data.config === "object" && !Array.isArray(event.data.config)) {
         instance.setConfig(event.data.config);
       }
     }

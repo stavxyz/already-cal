@@ -641,7 +641,7 @@ function classifyUrl(url) {
   const ext = getPathExtension(url);
   if (ext) {
     if (IMAGE_EXTENSIONS.has(ext)) return null;
-    if (EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
+    if (Object.hasOwn(EXTENSION_MAP, ext)) return EXTENSION_MAP[ext];
     return null;
   }
   const driveMatch = url.match(DRIVE_ID_PATTERN);
@@ -759,7 +759,7 @@ function commentAt(text, pos) {
   return m ? commentEnd(text, pos + m[0].length) : -1;
 }
 var BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-var OPENER_AT_END_RE = /<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>\s*$/i;
+var OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
 var CLOSERS = /* @__PURE__ */ new Map();
 function lineBreakAt(text, pos) {
   BREAK_AT_RE.lastIndex = pos;
@@ -776,22 +776,43 @@ function closingTagAt(text, pos, name) {
   const m = re.exec(text);
   return m ? m[0].length : 0;
 }
+var KeptText = class {
+  #pieces = [];
+  // Indexes of the pieces that are not only whitespace.
+  #solid = [];
+  add(piece) {
+    if (piece === "") return;
+    if (/\S/.test(piece)) this.#solid.push(this.#pieces.length);
+    this.#pieces.push(piece);
+  }
+  /** Name of the block-level element whose opening tag, with nothing but
+   *  whitespace after it, ends the text, or null. */
+  openerAtEnd() {
+    const last = this.#pieces[this.#solid.at(-1)];
+    const m = last === void 0 ? null : OPENER_RE.exec(last);
+    if (!m || last.endsWith("/>")) return null;
+    const name = m[1].toLowerCase();
+    return BLOCK_TAGS.has(name) ? name : null;
+  }
+  /** Remove that opening tag and the whitespace after it. */
+  dropOpener() {
+    this.#pieces.length = this.#solid.pop();
+  }
+  toString() {
+    return this.#pieces.join("");
+  }
+};
 function dropEmptyWrappers(out, text, i) {
   for (; ; ) {
-    const lt = out.lastIndexOf("<");
-    if (lt === -1) return { out, i };
-    const m = OPENER_AT_END_RE.exec(out.slice(lt));
-    if (!m || m[0].endsWith("/>")) return { out, i };
-    const name = m[1].toLowerCase();
-    if (!BLOCK_TAGS.has(name)) return { out, i };
-    const closing = closingTagAt(text, i, name);
-    if (!closing) return { out, i };
-    out = out.slice(0, lt);
+    const name = out.openerAtEnd();
+    const closing = name ? closingTagAt(text, i, name) : 0;
+    if (!closing) return i;
+    out.dropOpener();
     i += closing;
   }
 }
 function removeComments(text) {
-  let out = "";
+  const out = new KeptText();
   let i = 0;
   let lineStart = true;
   while (i <= text.length) {
@@ -807,14 +828,14 @@ function removeComments(text) {
     BREAK_RE.lastIndex = i;
     const m = BREAK_RE.exec(text);
     if (!m) {
-      out += text.slice(i);
+      out.add(text.slice(i));
       break;
     }
-    out += text.slice(i, m.index);
+    out.add(text.slice(i, m.index));
     const after = m.index + m[0].length;
     const end = m[0] === "\n" ? -1 : commentAt(text, after);
     if (end === -1) {
-      out += m[0];
+      out.add(m[0]);
       i = after;
       lineStart = true;
       continue;
@@ -828,16 +849,16 @@ function removeComments(text) {
     if (!m[1] && !m[0].endsWith("/>")) {
       const closing = closingTagAt(text, end + taken, m[2]);
       if (closing) {
-        ({ out, i } = dropEmptyWrappers(out, text, end + taken + closing));
+        i = dropEmptyWrappers(out, text, end + taken + closing);
         lineStart = false;
         continue;
       }
     }
-    out += m[0];
+    out.add(m[0]);
     i = end + taken;
     lineStart = taken > 0;
   }
-  return out;
+  return out.toString();
 }
 function stripComments(description) {
   if (!description) return "";
@@ -3024,6 +3045,7 @@ var DEFAULT_RAW_TEXT_ELEMENTS = Object.freeze([
 var RAW_TEXT_ELEMENTS_SET = new Set(DEFAULT_RAW_TEXT_ELEMENTS);
 var HTML_TAG_RE = /<\/?[a-z][a-z0-9]*[\s>]/i;
 var MARKDOWN_RE = /(?:^|\n)#{1,6}\s|(?:^|\n)[-*]\s|\*\*|__|\[[^[\]\n]{1,500}\]\([^[)\n]{1,2000}\)/;
+var URL_SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
 function detectFormat(text) {
   if (!text) return "plain";
   if (HTML_TAG_RE.test(text)) return "html";
@@ -3035,6 +3057,19 @@ function deepFreezeRecord(obj) {
     if (Array.isArray(obj[key])) Object.freeze(obj[key]);
   }
   return Object.freeze(obj);
+}
+function isUrlSchemeAllowed(url, allowedSchemes) {
+  if (url == null) return true;
+  const normalized = url.replace(/^[\x00-\x20]+|[\t\n\r]/g, "");
+  const match = URL_SCHEME_RE.exec(normalized);
+  if (!match) return true;
+  const scheme = match[1].toLowerCase();
+  return allowedSchemes.includes(scheme);
+}
+function isSafeLinkUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes = config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
+  return isUrlSchemeAllowed(url, Array.from(schemes));
 }
 var SCRIPT_STYLE_OPEN_RE = /<(script|style)\b[^<>]*>/gi;
 function stripScriptStyle(html2) {
@@ -3067,7 +3102,28 @@ function stripHtml(html2) {
   return stripScriptStyle(html2).replace(BLOCK_TAG_RE, " ").replace(TAG_RE2, "");
 }
 var MARKDOWN_PARSE_LIMIT = 500;
+var MAX_MARKDOWN_LENGTH = 2e4;
+var MAX_BRACKETS = 300;
+var MAX_MARK_CHARS = 1e3;
+var MAX_QUOTE_LINES = 100;
+var MAX_LINE_NESTING = 5;
+var LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
+var QUOTE_LINE_RE = new RegExp(
+  `^(?:${LINE_MARKER}){0,${MAX_LINE_NESTING}}?[ \\t]*>`,
+  "gm"
+);
+var NESTED_LINE_RE = new RegExp(
+  `^(?:${LINE_MARKER}){${MAX_LINE_NESTING + 1}}`,
+  "m"
+);
+function isCostlyMarkdown(text) {
+  const count = (re) => text.match(re)?.length ?? 0;
+  return text.length > MAX_MARKDOWN_LENGTH || count(/\[/g) > MAX_BRACKETS || count(/[*_~`!]/g) > MAX_MARK_CHARS || count(QUOTE_LINE_RE) > MAX_QUOTE_LINES || NESTED_LINE_RE.test(text);
+}
 function markdownToHtmlBounded(text) {
+  if (isCostlyMarkdown(text.slice(0, MARKDOWN_PARSE_LIMIT))) {
+    return escapeNonTagLt(text);
+  }
   if (text.length <= MARKDOWN_PARSE_LIMIT) return marked.parse(text);
   const head = text.slice(0, MARKDOWN_PARSE_LIMIT);
   const newline2 = head.lastIndexOf("\n");
@@ -3235,7 +3291,7 @@ function parseDirective(body) {
   const type = body.slice(0, colonIdx).toLowerCase();
   const value = body.slice(colonIdx + 1);
   if (!value) return null;
-  const platform = DIRECTIVE_PLATFORMS[type];
+  const platform = Object.hasOwn(DIRECTIVE_PLATFORMS, type) ? DIRECTIVE_PLATFORMS[type] : null;
   if (platform) {
     return {
       canonicalId: `${platform.canonicalPrefix}:${value}`,
@@ -3464,6 +3520,7 @@ function enrichEvent(event, config) {
     (t) => t.key === "website" && isHttpString(t.value)
   );
   const website = isHttpString(event.website) ? event.website : existingWebsiteTag ? existingWebsiteTag.value : directiveWebsite ? directiveWebsite.metadata.value : firstPlainUrl(description);
+  const isSafe = (item) => isSafeLinkUrl(item?.url, config);
   const { _imageAttachments, ...rest } = event;
   return {
     ...rest,
@@ -3471,12 +3528,12 @@ function enrichEvent(event, config) {
     descriptionFormat,
     image,
     images,
-    links,
+    links: links.filter(isSafe),
     website,
-    attachments,
+    attachments: attachments.filter(isSafe),
     tags,
     ...flags,
-    htmlLink: event.htmlLink || ""
+    htmlLink: isSafeLinkUrl(event.htmlLink, config) ? event.htmlLink : ""
   };
 }
 function getImagesFromAttachments(attachments) {

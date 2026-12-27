@@ -875,7 +875,7 @@ export function init(userConfig) {
   // and images on the page.
   function handleMessage(event) {
     if (
-      event.source === window.parent &&
+      (event.source === window.parent || event.source === window) &&
       event.data &&
       typeof event.data === "object" &&
       !Array.isArray(event.data) &&

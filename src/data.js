@@ -115,7 +115,7 @@ export function enrichEvent(event, config) {
   let description = event.description || "";
   let image = event.image || null;
   let images = event.images && event.images.length > 0 ? event.images : [];
-  let links = event.links && event.links.length > 0 ? event.links : [];
+  let links = Array.isArray(event.links) ? event.links : [];
   const flags = {};
   for (const field of FLAG_FIELDS.values())
     flags[field] = event[field] || false;
@@ -171,8 +171,7 @@ export function enrichEvent(event, config) {
   }
 
   // Step 4: Extract file attachments from description
-  let attachments =
-    event.attachments && event.attachments.length > 0 ? event.attachments : [];
+  let attachments = Array.isArray(event.attachments) ? event.attachments : [];
   if (description) {
     const result = extractAttachmentTokens(description, config);
     if (result.tokens.length > 0) {
@@ -276,7 +275,7 @@ async function fetchGoogleCalendar(
 }
 
 function getImagesFromAttachments(attachments) {
-  if (!attachments) return [];
+  if (!Array.isArray(attachments)) return [];
   return attachments
     .filter((a) => a.mimeType?.startsWith("image/"))
     .map((a) => normalizeImageUrl(a.fileUrl || a.url))

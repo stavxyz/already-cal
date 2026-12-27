@@ -193,6 +193,25 @@ describe("setConfig — view/display updates", () => {
     assert.ok(!labels.includes("Month"), "Month tab should be removed");
   });
 
+  it("keeps the views it has when the new list holds none it knows", async () => {
+    const { instance, container } = createInitedInstance({
+      views: ["grid", "list"],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    const tabs = () =>
+      [...container.querySelectorAll('[role="tab"]')].map((t) =>
+        t.textContent.trim(),
+      );
+    const before = tabs();
+    assert.strictEqual(before.length, 2);
+    for (const views of [["nope"], ["constructor"], []]) {
+      instance.setConfig({ views });
+      assert.deepStrictEqual(tabs(), before);
+    }
+    instance.setConfig({ views: ["nope", "list"] });
+    assert.deepStrictEqual(tabs(), ["List"]);
+  });
+
   it("switches current view when defaultView changes", async () => {
     const { instance, container } = createInitedInstance({
       defaultView: "grid",

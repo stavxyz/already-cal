@@ -532,11 +532,13 @@ function stripHtml(html) {
  */
 const MARKDOWN_PARSE_LIMIT = 500;
 
-// marked's time grows much faster than the text on three things: `[` that
-// open no link, marks such as `*` that close nothing, and quotes, which it
-// parses again for each level and each line. No description a person writes
-// comes near these limits.
-const MAX_MARKDOWN_LENGTH = 20000;
+// marked's time grows much faster than the text on these: `[` that open no
+// link, marks such as `*` that close nothing, quotes, which it parses again
+// for each level and each line, and long runs of spaces, which plainSpaces
+// shortens. The limits are well above what a written description
+// holds, except one with a very long text or many dividers of marks, which is
+// then shown as it was typed.
+const MAX_MARKDOWN_LENGTH = 10000;
 const MAX_BRACKETS = 300;
 const MAX_MARK_CHARS = 1000;
 const MAX_QUOTE_LINES = 100;
@@ -563,23 +565,45 @@ function isCostlyMarkdown(text) {
   );
 }
 
-// An HTML parser opens every unclosed formatting element again in each block
-// that follows, so a small text can become (formatting tags x other tags)
-// elements. This is the most that product may be.
-const MAX_HTML_ELEMENTS = 100000;
+/** Long runs of spaces within a line as at most 100 plain ones. marked's link
+ *  rule tries every way to split such a run, in two places for plain spaces
+ *  and in three for others, such as non-breaking ones. */
+function plainSpaces(text) {
+  return text.replace(/[^\S\n]{9,}/g, (run) =>
+    " ".repeat(Math.min(run.length, 100)),
+  );
+}
+
+// An HTML parser opens each formatting element that is still open again after
+// every tag that closed it by mistake, so a small text can become a great many
+// elements. It keeps at most three equal ones of each kind open, and one <a>.
+const MAX_HTML_ELEMENTS = 50000;
 const FORMATTING_TAG_RE =
-  /<(\/?)(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/>]/gi;
+  /<(b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)[\s/][^>]*>/gi;
+
+/** Formatting tags without the attributes the sanitizer would remove anyway:
+ *  elements that differ in one are not equal to the parser. */
+function dropFormattingAttrs(html, allowedAttrs) {
+  // Up to the last `>`, so that the pattern never scans to the end in vain.
+  const end = html.lastIndexOf(">") + 1;
+  return (
+    html
+      .slice(0, end)
+      .replace(FORMATTING_TAG_RE, (tag, name) =>
+        Object.hasOwn(allowedAttrs, name.toLowerCase()) ? tag : `<${name}>`,
+      ) + html.slice(end)
+  );
+}
 
 /** Whether the HTML could parse into enough elements to stall the page. */
 function isCostlyHtml(html) {
-  let opened = 0;
-  let closed = 0;
-  for (const [, slash] of html.matchAll(FORMATTING_TAG_RE)) {
-    if (slash) closed++;
-    else opened++;
-  }
+  const kinds = new Set(
+    html.match(
+      /<(?:b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?:[\s/][^>]*)?>/gi,
+    ),
+  );
   const tags = html.match(/<[a-z/]/gi)?.length ?? 0;
-  return opened * (tags - opened - closed) > MAX_HTML_ELEMENTS;
+  return tags * (3 * kinds.size + 1) > MAX_HTML_ELEMENTS;
 }
 
 /**
@@ -597,7 +621,8 @@ function isCostlyHtml(html) {
  * as readable text; only its Markdown syntax (such as `**` or `[text](url)`)
  * is left in place.
  */
-function markdownToHtmlBounded(text) {
+function markdownToHtmlBounded(source) {
+  const text = plainSpaces(source);
   if (isCostlyMarkdown(text.slice(0, MARKDOWN_PARSE_LIMIT))) {
     return escapeNonTagLt(text);
   }
@@ -656,6 +681,18 @@ export function plainTextDescription(event) {
   return decodeHtmlEntities(stripped).replace(/\s+/g, " ").trim();
 }
 
+/** The text of HTML with its line breaks, for a description that is not
+ *  rendered. */
+function textOfHtml(html) {
+  const lines = stripScriptStyle(html)
+    .replace(/\s+/g, " ")
+    .replace(BLOCK_TAG_RE, "\n")
+    .replace(TAG_RE, "");
+  return decodeHtmlEntities(lines)
+    .replace(/ *\n[ \n]*/g, "\n")
+    .trim();
+}
+
 function escapedText(text) {
   return escapeHtml(text).replace(/\n/g, "<br>");
 }
@@ -672,14 +709,15 @@ export function renderDescription(text, config) {
   if (format === "plain") return escapedText(text);
   try {
     if (format === "html" || !isCostlyMarkdown(text)) {
-      const html = format === "html" ? text : marked.parse(text);
+      const html = dropFormattingAttrs(
+        format === "html" ? text : marked.parse(plainSpaces(text)),
+        config?.sanitization?.allowedAttrs ?? {},
+      );
       if (!isCostlyHtml(html)) return sanitizeHtml(html, config);
     }
   } catch (err) {
     // Such as a stack overflow on deeply nested markup.
     console.warn("already-cal: description shown as plain text:", err);
   }
-  return escapedText(
-    format === "html" ? decodeHtmlEntities(stripHtml(text)).trim() : text,
-  );
+  return escapedText(format === "html" ? textOfHtml(text) : text);
 }

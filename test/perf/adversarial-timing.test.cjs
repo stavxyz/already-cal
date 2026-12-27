@@ -151,8 +151,11 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
     "list markers and quotes": () => repeatTo("> - > - a\nb\n", 1200),
     "unclosed links": () => repeatTo("[](", 899),
     "unclosed emphasis": () => repeatTo("*a ", 2990),
+    "open parentheses in a link": () => `![a](${repeatTo("(", 9900)}`,
+    "a run of spaces": () => `![a](${repeatTo(" ", 9900)}b`,
+    "a run of non-breaking spaces": () => `[a](${repeatTo("\u00a0", 9900)}b`,
     "a run of underscores": () => repeatTo("_", 990),
-    "long text of unclosed marks": () => repeatTo("*a [](", 19000),
+    "long text of unclosed marks": () => repeatTo("*a [](", 9000),
   };
   const LIMIT_MS = 1000;
   let mod;

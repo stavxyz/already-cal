@@ -6,6 +6,7 @@ const assert = require("node:assert");
 // and descriptions here. None of it may stop the page or run in it.
 let enrichEvent;
 let renderDescription;
+let plainTextDescription;
 let isSafeLinkUrl;
 let renderEmpty;
 let renderError;
@@ -18,6 +19,7 @@ before(async () => {
   ({ renderDescription, isSafeLinkUrl } = await import(
     "../src/already-cal.js"
   ));
+  ({ plainTextDescription } = await import("../src/util/description.js"));
   ({ renderEmpty, renderError } = await import("../src/ui/states.js"));
   ({ renderViewSelector } = await import("../src/ui/view-selector.js"));
   ({ openLightbox } = await import("../src/views/lightbox.js"));
@@ -45,7 +47,7 @@ describe("names that every object has", () => {
       { id: "e", description: "https://dropbox.com/s/abc/a.constructor" },
       {},
     );
-    for (const a of attachments) assert.strictEqual(typeof a.type, "string");
+    assert.deepStrictEqual(attachments, []);
   });
 });
 
@@ -65,6 +67,15 @@ describe("links of an enriched event", () => {
     assert.deepStrictEqual(event.links, [good]);
     assert.deepStrictEqual(event.attachments, [{ ...good, type: "file" }]);
     assert.strictEqual(event.htmlLink, "");
+  });
+
+  it("treats links that are not a list as none", () => {
+    const event = enrichEvent(
+      { id: "e", links: "https://a.example", attachments: {} },
+      {},
+    );
+    assert.deepStrictEqual(event.links, []);
+    assert.deepStrictEqual(event.attachments, []);
   });
 
   it("follows the host's own scheme list", () => {
@@ -95,10 +106,10 @@ describe("descriptions that would take too long to parse", () => {
       { length: 32 },
       (_, i) => `${">".repeat(32 - i)}a`,
     ).join("\n"),
-    "many quote lines": "> a\n".repeat(5000),
+    "many quote lines": "> a\n".repeat(150),
     "unclosed links": "[](".repeat(2000),
     "unclosed emphasis": "*a ".repeat(5000),
-    "long text": "a ".repeat(20000),
+    "long text": "a ".repeat(5001),
   };
   for (const [label, text] of Object.entries(costly)) {
     it(`shows Markdown with ${label} as plain text`, () => {
@@ -108,12 +119,55 @@ describe("descriptions that would take too long to parse", () => {
     });
   }
 
-  it("shows HTML that would multiply into too many elements as plain text", () => {
-    const open = Array.from({ length: 400 }, (_, i) => `<b id="${i}">`);
+  it("parses formatting tags without the attributes that make each one unique", () => {
+    // The parser opens every one of them again after each stray closer.
+    const open = (tag) =>
+      Array.from({ length: 200 }, (_, i) => `<${tag} a${i}>`).join("");
     const html = renderDescription(
-      `${open.join("")}${"<p>a&lt;i&gt;".repeat(800)}`,
+      `${open("strong")}${open("em")}${"</strong>x".repeat(200)}`,
     );
-    assert.ok(!html.includes("<b"));
+    assert.ok(html.match(/<(strong|em)>/g).length < 2000);
+  });
+
+  it("keeps the breaks of HTML that is shown as plain text", () => {
+    const line = "<p>9:00&nbsp;am <b>Talk</b><i></i><u></u></p>\n";
+    const html = renderDescription(line.repeat(700));
+    assert.ok(
+      html.startsWith("9:00\u00a0am Talk<br>9:00\u00a0am Talk<br>"),
+      html.slice(0, 90),
+    );
+  });
+
+  it("shortens long runs of spaces, which slow the Markdown parser", () => {
+    for (const space of ["\u00a0", "\u3000", " ", "\t"]) {
+      const html = renderDescription(`**x** ![a](${space.repeat(5000)}b`);
+      assert.ok(html.startsWith("<p><strong>x</strong>"));
+      assert.ok(html.length < 200);
+    }
+    // A short run stays as it was written.
+    assert.strictEqual(
+      renderDescription("**x** 9\u00a0am"),
+      "<p><strong>x</strong> 9\u00a0am</p>\n".replace("\u00a0", "&nbsp;"),
+    );
+  });
+
+  it("leaves Markdown that would take too long as it is in plain text", () => {
+    const quotes = Array.from(
+      { length: 20 },
+      (_, i) => `${">".repeat(20 - i)}a`,
+    ).join("\n");
+    assert.ok(
+      plainTextDescription({ description: `**x**\n\n${quotes}` }).startsWith(
+        "**x** >>>>",
+      ),
+    );
+  });
+
+  it("shows HTML that would multiply into too many elements as plain text", () => {
+    const html = renderDescription(
+      `<b><i><u><s><em>${"<p>a&lt;i&gt;".repeat(4000)}`,
+    );
+    assert.ok(!/<(?!br>)/.test(html));
     assert.ok(html.includes("a&lt;i&gt;"));
   });
 
@@ -138,6 +192,9 @@ describe("descriptions that would take too long to parse", () => {
     assert.ok(html.includes("<blockquote>"));
     const list = `<ul>${'<li><strong>Name</strong> <a href="https://example.com/">page</a></li>'.repeat(120)}</ul>`;
     assert.strictEqual(renderDescription(list), list);
+    const schedule =
+      "<p><strong>9:00 am</strong> Talk by <em>Ann</em></p>".repeat(400);
+    assert.strictEqual(renderDescription(schedule), schedule);
   });
 });
 

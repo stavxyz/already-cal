@@ -3508,7 +3508,7 @@ ${text}</tr>
       ...DEFAULT_ALLOWED_URL_SCHEMES,
       ...dropNullishValues(sanitization?.allowedUrlSchemes ?? {})
     });
-    const div = document.createElement("div");
+    const div = document.implementation.createHTMLDocument("").createElement("div");
     div.innerHTML = html2;
     sanitizeNode(div, allowedTags, allowedAttrs, allowedUrlSchemes);
     return div.innerHTML;
@@ -7265,7 +7265,7 @@ ${text}</tr>
       });
       removeHrefRefresh = keepEventHrefsCurrent(el);
       postReadyToParent(
-        true ? "0.14.6" : "unknown"
+        true ? "0.14.7" : "unknown"
       );
       if (window.parent !== window && document.referrer) {
         const tryAdmitInteraction = makeThrottle({

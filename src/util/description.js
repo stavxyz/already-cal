@@ -230,7 +230,11 @@ export function sanitizeHtml(html, config) {
     ...dropNullishValues(sanitization?.allowedUrlSchemes ?? {}),
   });
 
-  const div = document.createElement("div");
+  // Parse in a document that has no window. An element of the live document can
+  // run event handlers from the markup before the walk below removes them.
+  const div = document.implementation
+    .createHTMLDocument("")
+    .createElement("div");
   div.innerHTML = html;
   sanitizeNode(div, allowedTags, allowedAttrs, allowedUrlSchemes);
   return div.innerHTML;

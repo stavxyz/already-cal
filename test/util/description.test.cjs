@@ -3,6 +3,7 @@ const { describe, it, before } = require("node:test");
 const assert = require("node:assert");
 
 let sanitizeHtml;
+let renderDescription;
 let DEFAULT_ALLOWED_TAGS;
 let DEFAULT_ALLOWED_ATTRS;
 let DEFAULT_ALLOWED_URL_SCHEMES;
@@ -11,10 +12,31 @@ let DEFAULT_RAW_TEXT_ELEMENTS;
 before(async () => {
   const mod = await import("../../src/util/description.js");
   sanitizeHtml = mod.sanitizeHtml;
+  renderDescription = mod.renderDescription;
   DEFAULT_ALLOWED_TAGS = mod.DEFAULT_ALLOWED_TAGS;
   DEFAULT_ALLOWED_ATTRS = mod.DEFAULT_ALLOWED_ATTRS;
   DEFAULT_ALLOWED_URL_SCHEMES = mod.DEFAULT_ALLOWED_URL_SCHEMES;
   DEFAULT_RAW_TEXT_ELEMENTS = mod.DEFAULT_RAW_TEXT_ELEMENTS;
+});
+
+describe("sanitizeHtml parsing", () => {
+  // jsdom runs no event handlers from parsed markup, so this checks what a
+  // browser needs: raw markup is parsed only in a document without a window.
+  it("never parses the raw markup in the live document", (t) => {
+    const proto = window.Element.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, "innerHTML");
+    const windows = [];
+    Object.defineProperty(proto, "innerHTML", {
+      ...original,
+      set(value) {
+        windows.push(this.ownerDocument.defaultView);
+        original.set.call(this, value);
+      },
+    });
+    t.after(() => Object.defineProperty(proto, "innerHTML", original));
+    assert.strictEqual(sanitizeHtml("<p>a</p><hr>"), "<p>a</p>");
+    assert.deepStrictEqual(windows, [null]);
+  });
 });
 
 describe("sanitizeHtml URL-scheme allow-list", () => {
@@ -805,5 +827,81 @@ describe("plainTextDescription with enrichGoogleEvent", () => {
       {},
     );
     assert.strictEqual(plainTextDescription(event), "Big day");
+  });
+});
+
+describe("renderDescription", () => {
+  const cases = [
+    ["nothing for an empty description", "", ""],
+    [
+      "plain text, with line breaks and escaped markup characters",
+      "5 < 6 & 7 > 2\nBring a chair",
+      "5 &lt; 6 &amp; 7 &gt; 2<br>Bring a chair",
+    ],
+    [
+      "Markdown headings",
+      "## Schedule\n\nDoors at 7",
+      "<h2>Schedule</h2>\n<p>Doors at 7</p>\n",
+    ],
+    [
+      "a Markdown list",
+      "- chairs\n- water",
+      "<ul>\n<li>chairs</li>\n<li>water</li>\n</ul>\n",
+    ],
+    [
+      "a Markdown quote and code beside bold text",
+      "**Note**\n\n> be early\n\n`gate 4`",
+      "<p><strong>Note</strong></p>\n<blockquote>\n<p>be early</p>\n</blockquote>\n<p><code>gate 4</code></p>\n",
+    ],
+    [
+      "a Markdown link and image, without their titles",
+      '[map](https://example.com/m "Map") ![logo](https://example.com/l.png "Logo")',
+      '<p><a href="https://example.com/m">map</a> <img src="https://example.com/l.png" alt="logo"></p>\n',
+    ],
+    [
+      "a Markdown link with a javascript: address, without the address",
+      "[tickets](javascript:alert(1))",
+      "<p><a>tickets</a></p>\n",
+    ],
+    [
+      "a Markdown image with a data: address, without the address",
+      "**a** ![x](data:image/svg+xml;base64,AAAA)",
+      '<p><strong>a</strong> <img alt="x"></p>\n',
+    ],
+    [
+      "nested HTML lists and formatting",
+      "<ul><li>One<ul><li><b>Two</b> <em>three</em></li></ul></li></ul>",
+      "<ul><li>One<ul><li>Two <em>three</em></li></ul></li></ul>",
+    ],
+    [
+      "HTML without classes, styles, ids or event handlers",
+      '<p class="c" style="color:red" id="i" onclick="alert(1)">text</p>',
+      "<p>text</p>",
+    ],
+    [
+      "HTML with an unclosed tag",
+      "<p>one <strong>two",
+      "<p>one <strong>two</strong></p>",
+    ],
+    [
+      "a form as its text only",
+      '<form action="https://example.com"><input name="q"><button>Go</button></form>',
+      "Go",
+    ],
+  ];
+  for (const [name, input, expected] of cases) {
+    it(`renders ${name}`, () => {
+      assert.strictEqual(renderDescription(input), expected);
+    });
+  }
+
+  it("keeps the text of a Markdown table and drops its tags", () => {
+    const html = renderDescription(
+      "**Times**\n\n| Act | Start |\n|---|---|\n| Band | 7pm |",
+    );
+    assert.doesNotMatch(html, /<t/);
+    for (const cell of ["Act", "Start", "Band", "7pm"]) {
+      assert.ok(html.includes(cell), cell);
+    }
   });
 });

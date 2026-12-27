@@ -44,7 +44,7 @@ describe("names that every object has", () => {
 
   it("a file extension named constructor gives a file, not a function", () => {
     const { attachments } = enrichEvent(
-      { id: "e", description: "https://dropbox.com/s/abc/a.constructor" },
+      { id: "e", description: "https://a.example/a.constructor" },
       {},
     );
     assert.deepStrictEqual(attachments, []);
@@ -67,6 +67,22 @@ describe("links of an enriched event", () => {
     assert.deepStrictEqual(event.links, [good]);
     assert.deepStrictEqual(event.attachments, [{ ...good, type: "file" }]);
     assert.strictEqual(event.htmlLink, "");
+  });
+
+  it("leaves out images that could run script, and keeps a host's own", () => {
+    const fromText = enrichEvent(
+      { id: "e", description: "#already:image:javascript:alert(1)" },
+      {},
+    );
+    assert.strictEqual(fromText.image, null);
+    assert.deepStrictEqual(fromText.images, []);
+    const own = ["data:image/png;base64,AA==", "/a.png", "https://a.example/a"];
+    const event = enrichEvent(
+      { id: "e", image: "javascript:1", images: ["javascript:1", ...own] },
+      {},
+    );
+    assert.deepStrictEqual(event.images, own);
+    assert.strictEqual(event.image, own[0]);
   });
 
   it("treats links that are not a list as none", () => {
@@ -107,7 +123,8 @@ describe("descriptions that would take too long to parse", () => {
       (_, i) => `${">".repeat(32 - i)}a`,
     ).join("\n"),
     "many quote lines": "> a\n".repeat(150),
-    "unclosed links": "[](".repeat(2000),
+    "a wide table": `${"a|".repeat(100)}\n${"-|".repeat(100)}\n${"a\n".repeat(100)}`,
+    "unclosed links": "[](".repeat(150),
     "unclosed emphasis": "*a ".repeat(5000),
     "long text": "a ".repeat(5001),
   };

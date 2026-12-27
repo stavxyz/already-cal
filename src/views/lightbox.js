@@ -54,6 +54,8 @@ export function openLightbox(allImages, startIndex, altText) {
   closeBtn.textContent = "\u00d7";
 
   function close() {
+    // An image that fails after the visitor closed this must not close the next.
+    if (currentClose !== close) return;
     document.removeEventListener("keydown", onKeydown);
     currentClose = null;
     document.body.style.overflow = savedOverflow;

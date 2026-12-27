@@ -17,6 +17,13 @@ describe("buildShareUrl", () => {
     );
   });
 
+  it("keeps an id that cannot be encoded", () => {
+    assert.strictEqual(
+      buildShareUrl("https://ex.com", { kind: "event", eventId: "a\ud83d" }),
+      "https://ex.com/event/a\ud83d",
+    );
+  });
+
   it("calendar target → hash form per view", () => {
     assert.strictEqual(
       buildShareUrl("https://ex.com/cal", { kind: "calendar", view: "month" }),

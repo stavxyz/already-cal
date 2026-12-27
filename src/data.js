@@ -4,7 +4,11 @@ import {
   labelForType,
 } from "./util/attachments.js";
 import { stripComments } from "./util/comments.js";
-import { detectFormat, isSafeLinkUrl } from "./util/description.js";
+import {
+  detectFormat,
+  isSafeImageUrl,
+  isSafeLinkUrl,
+} from "./util/description.js";
 import { extractDirectives, FLAG_FIELDS } from "./util/directives.js";
 import { stableIndex } from "./util/hash.js";
 import { extractImageTokens, normalizeImageUrl } from "./util/images.js";
@@ -113,8 +117,11 @@ function firstPlainUrl(text) {
 /** Enrich a raw event: extract directives, images, links, attachments, and tags from description. */
 export function enrichEvent(event, config) {
   let description = event.description || "";
-  let image = event.image || null;
-  let images = event.images && event.images.length > 0 ? event.images : [];
+  const isSafeImage = (url) => isSafeImageUrl(url, config);
+  let image = isSafeImage(event.image) ? event.image : null;
+  let images = Array.isArray(event.images)
+    ? event.images.filter(isSafeImage)
+    : [];
   let links = Array.isArray(event.links) ? event.links : [];
   const flags = {};
   for (const field of FLAG_FIELDS.values())
@@ -183,7 +190,7 @@ export function enrichEvent(event, config) {
   // Build output arrays from token set
   const imageTokens = tokenSet.ofType("image");
   if (imageTokens.length > 0 && images.length === 0) {
-    images = imageTokens.map((t) => t.url);
+    images = imageTokens.map((t) => t.url).filter(isSafeImage);
   }
   // #already:image-shuffle: pick which image leads per occurrence instead of
   // always the first directive. Keyed by the occurrence's own id: the same

@@ -266,7 +266,7 @@ sanitization: {
 
 A description link opens in a new tab with `rel="noopener noreferrer"` when it has any `target` but `_self`, so it cannot load into one of the page's frames.
 
-A description that could take the parser long enough to stall the page is shown as plain text, with its tags removed and its line breaks kept (HTML), or as it was typed (Markdown). That happens to a Markdown description of more than 10,000 characters, 300 `[`, 1,000 marks such as `*` and `_`, or 100 quoted lines, and to an HTML one with several thousand tags. The exact limits are in `src/util/description.js`.
+A description that could take the parser long enough to stall the page is shown as plain text, with its tags removed and its line breaks kept (HTML), or as it was typed (Markdown). That happens to a Markdown description of more than 10,000 characters, 300 `[` (100 when they are not part of a link), 1,000 marks such as `*` and `_`, 100 quoted lines, or a very large table, and to an HTML one with several thousand tags. The exact limits are in `src/util/description.js`.
 
 `allowedUrlSchemes.a` (default `http`, `https`, `mailto`, and `tel`) also applies to an event's links, its attachments, and its "Details" link. One with any other scheme is not shown; a relative URL always is. Your list replaces the default one, so to add a scheme, repeat the defaults:
 

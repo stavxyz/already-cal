@@ -149,11 +149,13 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
     "nested quotes": () => quotes(30, 30, "\n"),
     "quotes within the depth limit": () => quotes(5, 100, "\nb\n"),
     "list markers and quotes": () => repeatTo("> - > - a\nb\n", 1200),
-    "unclosed links": () => repeatTo("[](", 899),
+    "unclosed links": () => repeatTo("[](", 299),
     "unclosed emphasis": () => repeatTo("*a ", 2990),
     "open parentheses in a link": () => `![a](${repeatTo("(", 9900)}`,
     "a run of spaces": () => `![a](${repeatTo(" ", 9900)}b`,
     "a run of non-breaking spaces": () => `[a](${repeatTo("\u00a0", 9900)}b`,
+    "a table with short rows": () =>
+      `${"a|".repeat(1200)}\n${"-|".repeat(1200)}\n${"a\n".repeat(1200)}`,
     "a run of underscores": () => repeatTo("_", 990),
     "long text of unclosed marks": () => repeatTo("*a [](", 9000),
   };
@@ -163,6 +165,15 @@ describe("descriptions built to stall the Markdown and HTML parsers", () => {
     require("../setup-dom.cjs");
     mod = await import("../../src/util/description.js");
     mod.renderDescription("**x** [a](https://example.com)\n\n> b");
+  });
+
+  it(`fifty events with costly descriptions: under ${LIMIT_MS} ms`, () => {
+    const start = performance.now();
+    for (let i = 0; i < 50; i++) {
+      mod.renderDescription(`**${i}** ${repeatTo("![](", 1196)}`);
+      mod.renderDescription(`**${i}** ${repeatTo("![](", 396)}`);
+    }
+    assert.ok(performance.now() - start < LIMIT_MS);
   });
 
   for (const [label, make] of Object.entries(SLOW)) {

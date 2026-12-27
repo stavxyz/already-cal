@@ -1,6 +1,7 @@
 import { compositeImages } from "../composite.js";
 import { createShareButton } from "../ui/share-button.js";
 import { formatEventWhen } from "../util/dates.js";
+import { encodeOrKeep } from "../util/encode.js";
 import { buildShareUrl } from "../util/share-url.js";
 import { renderEntryBody } from "./detail-entry.js";
 import { renderDetailParts } from "./detail-parts.js";
@@ -188,7 +189,7 @@ export function renderDetailView(
   if (event.location) {
     const mapsUrl = locationTemplate.replaceAll(
       "{location}",
-      encodeURIComponent(event.location),
+      encodeOrKeep(event.location),
     );
     const locDiv = createElement("div", "already-detail-location");
     const locLink = createElement("a", null, {

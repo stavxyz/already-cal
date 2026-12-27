@@ -280,6 +280,18 @@ export function isSafeLinkUrl(url, config) {
 }
 
 /**
+ * True if `url` may be the source of an image taken from an event's data.
+ * `data:` and `blob:` run nothing in an image, and a host may build its own.
+ */
+export function isSafeImageUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes =
+    config?.sanitization?.allowedUrlSchemes?.img ??
+    DEFAULT_ALLOWED_URL_SCHEMES.img;
+  return isUrlSchemeAllowed(url, [...schemes, "data", "blob"]);
+}
+
+/**
  * Merge author-supplied `rel` tokens with the FORCED_BLANK_REL_TOKENS so
  * `noopener` and `noreferrer` are always present on `<a target="_blank">`
  * regardless of what the author wrote. Whitespace-splits per the HTML
@@ -533,15 +545,19 @@ function stripHtml(html) {
 const MARKDOWN_PARSE_LIMIT = 500;
 
 // marked's time grows much faster than the text on these: `[` that open no
-// link, marks such as `*` that close nothing, quotes, which it parses again
+// link, marks such as `*` that close nothing, tables, whose short rows it
+// fills up to the widest one, quotes, which it parses again
 // for each level and each line, and long runs of spaces, which plainSpaces
 // shortens. The limits are well above what a written description
 // holds, except one with a very long text or many dividers of marks, which is
 // then shown as it was typed.
 const MAX_MARKDOWN_LENGTH = 10000;
 const MAX_BRACKETS = 300;
+const MAX_OPEN_BRACKETS = 100;
+const WHOLE_LINK_RE = /\[[^[\]\n]*\]\([^()\s]+\)/g;
 const MAX_MARK_CHARS = 1000;
 const MAX_QUOTE_LINES = 100;
+const MAX_TABLE_CELLS = 5000;
 const MAX_LINE_NESTING = 5;
 const LINE_MARKER = "[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])(?=[ \\t]))";
 const QUOTE_LINE_RE = new RegExp(
@@ -553,14 +569,26 @@ const NESTED_LINE_RE = new RegExp(
   "m",
 );
 
+/** Most cells a Markdown table in this text could have. */
+function tableCells(text) {
+  const lines = text.split("\n");
+  const widest = lines.reduce(
+    (most, line) => Math.max(most, line.split("|").length),
+    0,
+  );
+  return widest > 1 ? widest * lines.length : 0;
+}
+
 /** Whether marked could take long enough on this text to stall the page. */
 function isCostlyMarkdown(text) {
   const count = (re) => text.match(re)?.length ?? 0;
   return (
     text.length > MAX_MARKDOWN_LENGTH ||
     count(/\[/g) > MAX_BRACKETS ||
+    count(/\[/g) - count(WHOLE_LINK_RE) > MAX_OPEN_BRACKETS ||
     count(/[*_~`!]/g) > MAX_MARK_CHARS ||
     count(QUOTE_LINE_RE) > MAX_QUOTE_LINES ||
+    tableCells(text) > MAX_TABLE_CELLS ||
     NESTED_LINE_RE.test(text)
   );
 }

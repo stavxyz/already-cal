@@ -3500,6 +3500,7 @@ ${text}</tr>
     const allowedTags = new Set(
       sanitization?.allowedTags || DEFAULT_ALLOWED_TAGS
     );
+    allowedTags.delete("noscript");
     const allowedAttrs = normalizePerTagLists({
       ...DEFAULT_ALLOWED_ATTRS,
       ...dropNullishValues(sanitization?.allowedAttrs ?? {})
@@ -3508,7 +3509,7 @@ ${text}</tr>
       ...DEFAULT_ALLOWED_URL_SCHEMES,
       ...dropNullishValues(sanitization?.allowedUrlSchemes ?? {})
     });
-    const div = document.createElement("div");
+    const div = document.implementation.createHTMLDocument("").createElement("div");
     div.innerHTML = html2;
     sanitizeNode(div, allowedTags, allowedAttrs, allowedUrlSchemes);
     return div.innerHTML;
@@ -3520,6 +3521,11 @@ ${text}</tr>
     if (!match) return true;
     const scheme = match[1].toLowerCase();
     return allowedSchemes.includes(scheme);
+  }
+  function isSafeLinkUrl(url, config) {
+    if (typeof url !== "string" || url === "") return false;
+    const schemes = config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
+    return isUrlSchemeAllowed(url, Array.from(schemes));
   }
   function mergeRelTokens(existing) {
     const seen = /* @__PURE__ */ new Set();
@@ -3538,41 +3544,53 @@ ${text}</tr>
     }
     return tokens.join(" ");
   }
+  function readFrom(proto, node, name) {
+    return Reflect.get(proto, name, node);
+  }
   function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
-    const tag2 = element.tagName.toLowerCase();
+    const { getAttribute, removeAttribute, setAttribute } = Element.prototype;
+    const tag2 = readFrom(Node.prototype, element, "nodeName").toLowerCase();
     const allowedNames = allowedAttrs[tag2] || [];
     const schemes = allowedUrlSchemes[tag2];
-    const attrs = Array.from(element.attributes);
+    const attrs = Array.from(readFrom(Element.prototype, element, "attributes"));
     for (const attr of attrs) {
       if (!allowedNames.includes(attr.name)) {
-        element.removeAttribute(attr.name);
+        removeAttribute.call(element, attr.name);
         continue;
       }
       if (schemes && (tag2 === "a" && attr.name === "href" || tag2 === "img" && attr.name === "src") && !isUrlSchemeAllowed(attr.value, schemes)) {
-        element.removeAttribute(attr.name);
+        removeAttribute.call(element, attr.name);
       }
     }
-    if (tag2 === "a" && (element.getAttribute("target") || "").toLowerCase() === "_blank") {
-      element.setAttribute("rel", mergeRelTokens(element.getAttribute("rel")));
+    if (tag2 === "a" && (getAttribute.call(element, "target") || "").toLowerCase() === "_blank") {
+      setAttribute.call(
+        element,
+        "rel",
+        mergeRelTokens(getAttribute.call(element, "rel"))
+      );
     }
   }
   function sanitizeNode(node, allowedTags, allowedAttrs, allowedUrlSchemes) {
-    let child = node.firstChild;
+    const proto = Node.prototype;
+    const { insertBefore, removeChild } = proto;
+    let child = readFrom(proto, node, "firstChild");
     while (child) {
-      const next = child.nextSibling;
-      if (child.nodeType === Node.ELEMENT_NODE) {
-        const tag2 = child.tagName.toLowerCase();
+      const next = readFrom(proto, child, "nextSibling");
+      if (readFrom(proto, child, "nodeType") === Node.ELEMENT_NODE) {
+        const tag2 = readFrom(proto, child, "nodeName").toLowerCase();
         if (!allowedTags.has(tag2)) {
           if (RAW_TEXT_ELEMENTS_SET.has(tag2)) {
-            node.removeChild(child);
+            removeChild.call(node, child);
             child = next;
             continue;
           }
-          const firstHoisted = child.firstChild;
-          while (child.firstChild) {
-            node.insertBefore(child.firstChild, child);
+          const firstHoisted = readFrom(proto, child, "firstChild");
+          let hoisted = firstHoisted;
+          while (hoisted) {
+            insertBefore.call(node, hoisted, child);
+            hoisted = readFrom(proto, child, "firstChild");
           }
-          node.removeChild(child);
+          removeChild.call(node, child);
           child = firstHoisted ?? next;
           continue;
         }
@@ -4412,7 +4430,7 @@ ${text}</tr>
       desc.innerHTML = renderDescription(event.description, options2.config);
       body.appendChild(desc);
     }
-    if (event.htmlLink) {
+    if (isSafeLinkUrl(event.htmlLink, options2.config)) {
       const actions = createElement("div", "already-card__footer");
       const details = createElement("a", "already-card__action already-control", {
         href: event.htmlLink,
@@ -6092,9 +6110,12 @@ ${text}</tr>
       desc.innerHTML = renderDescription(event.description, config);
       container.appendChild(desc);
     }
-    if (event.attachments && event.attachments.length > 0) {
+    const attachments = (event.attachments || []).filter(
+      (att) => isSafeLinkUrl(att.url, config)
+    );
+    if (attachments.length > 0) {
       const attachDiv = createElement("div", "already-detail-attachments");
-      for (const att of event.attachments) {
+      for (const att of attachments) {
         const a = createElement("a", "already-detail-attachment", {
           href: att.url,
           target: "_blank",
@@ -6109,7 +6130,7 @@ ${text}</tr>
     const allLinks = [
       ...event.links || [],
       ...urlTags.map((t) => ({ label: titleCase(t.key), url: t.value }))
-    ];
+    ].filter((link2) => isSafeLinkUrl(link2.url, config));
     if (allLinks.length > 0) {
       const linksDiv = createElement("div", "already-detail-links");
       for (const link2 of allLinks) {
@@ -7265,7 +7286,7 @@ ${text}</tr>
       });
       removeHrefRefresh = keepEventHrefsCurrent(el);
       postReadyToParent(
-        true ? "0.14.6" : "unknown"
+        true ? "0.14.7" : "unknown"
       );
       if (window.parent !== window && document.referrer) {
         const tryAdmitInteraction = makeThrottle({

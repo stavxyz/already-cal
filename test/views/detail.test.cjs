@@ -198,6 +198,30 @@ describe("renderDetailView", () => {
     assert.strictEqual(att.textContent, "Flyer.pdf");
   });
 
+  it("leaves out links and attachments whose URL could run script", () => {
+    const container = document.createElement("div");
+    const event = {
+      ...baseEvent,
+      attachments: [
+        { label: "Bad", url: "javascript:x()" },
+        { label: "Good", url: "/flyer.pdf" },
+      ],
+      links: [
+        { label: "Bad", url: "javascript:x()" },
+        { label: "Good", url: "https://example.com/" },
+      ],
+    };
+    renderDetailView(container, event, "UTC", () => {}, {});
+    const hrefs = (selector) =>
+      [...container.querySelectorAll(selector)].map((a) =>
+        a.getAttribute("href"),
+      );
+    assert.deepStrictEqual(hrefs(".already-detail-attachment"), ["/flyer.pdf"]);
+    assert.deepStrictEqual(hrefs(".already-detail-link"), [
+      "https://example.com/",
+    ]);
+  });
+
   it("renders back button and calls onBack", () => {
     const container = document.createElement("div");
     let backCalled = false;

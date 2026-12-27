@@ -3,6 +3,8 @@ const { describe, it, before } = require("node:test");
 const assert = require("node:assert");
 
 let sanitizeHtml;
+let renderDescription;
+let isSafeLinkUrl;
 let DEFAULT_ALLOWED_TAGS;
 let DEFAULT_ALLOWED_ATTRS;
 let DEFAULT_ALLOWED_URL_SCHEMES;
@@ -11,10 +13,127 @@ let DEFAULT_RAW_TEXT_ELEMENTS;
 before(async () => {
   const mod = await import("../../src/util/description.js");
   sanitizeHtml = mod.sanitizeHtml;
+  renderDescription = mod.renderDescription;
+  isSafeLinkUrl = mod.isSafeLinkUrl;
   DEFAULT_ALLOWED_TAGS = mod.DEFAULT_ALLOWED_TAGS;
   DEFAULT_ALLOWED_ATTRS = mod.DEFAULT_ALLOWED_ATTRS;
   DEFAULT_ALLOWED_URL_SCHEMES = mod.DEFAULT_ALLOWED_URL_SCHEMES;
   DEFAULT_RAW_TEXT_ELEMENTS = mod.DEFAULT_RAW_TEXT_ELEMENTS;
+});
+
+describe("sanitizeHtml parsing", () => {
+  // jsdom runs no event handlers from parsed markup, so this checks what a
+  // browser needs: raw markup is parsed only in a document without a window.
+  it("never parses the raw markup in the live document", (t) => {
+    const proto = window.Element.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, "innerHTML");
+    const windows = [];
+    Object.defineProperty(proto, "innerHTML", {
+      ...original,
+      set(value) {
+        windows.push(this.ownerDocument.defaultView);
+        original.set.call(this, value);
+      },
+    });
+    t.after(() => Object.defineProperty(proto, "innerHTML", original));
+    assert.strictEqual(sanitizeHtml("<p>a</p><hr>"), "<p>a</p>");
+    assert.deepStrictEqual(windows, [null]);
+  });
+});
+
+describe("sanitizeHtml and noscript", () => {
+  it("drops noscript even when the config allows it", () => {
+    assert.strictEqual(
+      sanitizeHtml("<p>a</p><noscript><p>b</p></noscript>", {
+        sanitization: { allowedTags: ["p", "noscript"] },
+      }),
+      "<p>a</p>",
+    );
+  });
+});
+
+describe("isSafeLinkUrl", () => {
+  for (const [url, expected] of [
+    ["https://example.com/a", true],
+    ["mailto:a@example.com", true],
+    ["/files/a.pdf", true],
+    ["javascript:x()", false],
+    ["\u0001java\tscript:x()", false],
+    ["data:text/html,x", false],
+    ["", false],
+    [undefined, false],
+  ]) {
+    it(`${expected ? "accepts" : "refuses"} ${JSON.stringify(url)}`, () => {
+      assert.strictEqual(isSafeLinkUrl(url), expected);
+    });
+  }
+
+  it("uses the schemes the config allows for links", () => {
+    const config = { sanitization: { allowedUrlSchemes: { a: ["webcal"] } } };
+    assert.strictEqual(isSafeLinkUrl("webcal://example.com", config), true);
+    assert.strictEqual(isSafeLinkUrl("https://example.com", config), false);
+  });
+});
+
+describe("sanitizeHtml on a form whose controls replace its properties", () => {
+  // In a browser, <input name="nodeType"> makes form.nodeType the input, or a
+  // list when two controls share the name. jsdom does not do that, so the
+  // replaced members are defined here.
+  // test/browser/description-handlers.cjs checks browsers.
+  function replaceFormMembers(t, names) {
+    const proto = window.HTMLFormElement.prototype;
+    for (const name of names) {
+      Object.defineProperty(proto, name, {
+        configurable: true,
+        get: () => document.querySelectorAll("input"),
+      });
+    }
+    t.after(() => {
+      for (const name of names) delete proto[name];
+    });
+  }
+
+  for (const name of [
+    "nodeType",
+    "nodeName",
+    "tagName",
+    "firstChild",
+    "nextSibling",
+  ]) {
+    it(`cleans the form when ${name} is replaced`, (t) => {
+      replaceFormMembers(t, [name]);
+      assert.strictEqual(
+        sanitizeHtml(
+          'a<form onclick="x()"><img src="/i.png" onerror="x()"><em>b</em></form><form></form><hr>c',
+        ),
+        'a<img src="/i.png"><em>b</em>c',
+      );
+    });
+  }
+
+  it("cleans a form that the config allows", (t) => {
+    replaceFormMembers(t, [
+      "attributes",
+      "firstChild",
+      "getAttribute",
+      "insertBefore",
+      "removeAttribute",
+      "removeChild",
+      "setAttribute",
+    ]);
+    assert.strictEqual(
+      sanitizeHtml(
+        '<form id="f" onclick="x()"><u>a</u><img src="/i.png" onerror="x()"><script>x()</script></form>',
+        {
+          sanitization: {
+            allowedTags: ["form", "img"],
+            allowedAttrs: { form: ["id"] },
+          },
+        },
+      ),
+      '<form id="f">a<img src="/i.png"></form>',
+    );
+  });
 });
 
 describe("sanitizeHtml URL-scheme allow-list", () => {
@@ -805,5 +924,81 @@ describe("plainTextDescription with enrichGoogleEvent", () => {
       {},
     );
     assert.strictEqual(plainTextDescription(event), "Big day");
+  });
+});
+
+describe("renderDescription", () => {
+  const cases = [
+    ["nothing for an empty description", "", ""],
+    [
+      "plain text, with line breaks and escaped markup characters",
+      "5 < 6 & 7 > 2\nBring a chair",
+      "5 &lt; 6 &amp; 7 &gt; 2<br>Bring a chair",
+    ],
+    [
+      "Markdown headings",
+      "## Schedule\n\nDoors at 7",
+      "<h2>Schedule</h2>\n<p>Doors at 7</p>\n",
+    ],
+    [
+      "a Markdown list",
+      "- chairs\n- water",
+      "<ul>\n<li>chairs</li>\n<li>water</li>\n</ul>\n",
+    ],
+    [
+      "a Markdown quote and code beside bold text",
+      "**Note**\n\n> be early\n\n`gate 4`",
+      "<p><strong>Note</strong></p>\n<blockquote>\n<p>be early</p>\n</blockquote>\n<p><code>gate 4</code></p>\n",
+    ],
+    [
+      "a Markdown link and image, without their titles",
+      '[map](https://example.com/m "Map") ![logo](https://example.com/l.png "Logo")',
+      '<p><a href="https://example.com/m">map</a> <img src="https://example.com/l.png" alt="logo"></p>\n',
+    ],
+    [
+      "a Markdown link with a javascript: address, without the address",
+      "[tickets](javascript:alert(1))",
+      "<p><a>tickets</a></p>\n",
+    ],
+    [
+      "a Markdown image with a data: address, without the address",
+      "**a** ![x](data:image/svg+xml;base64,AAAA)",
+      '<p><strong>a</strong> <img alt="x"></p>\n',
+    ],
+    [
+      "nested HTML lists and formatting",
+      "<ul><li>One<ul><li><b>Two</b> <em>three</em></li></ul></li></ul>",
+      "<ul><li>One<ul><li>Two <em>three</em></li></ul></li></ul>",
+    ],
+    [
+      "HTML without classes, styles, ids or event handlers",
+      '<p class="c" style="color:red" id="i" onclick="alert(1)">text</p>',
+      "<p>text</p>",
+    ],
+    [
+      "HTML with an unclosed tag",
+      "<p>one <strong>two",
+      "<p>one <strong>two</strong></p>",
+    ],
+    [
+      "a form as its text only",
+      '<form action="https://example.com"><input name="q"><button>Go</button></form>',
+      "Go",
+    ],
+  ];
+  for (const [name, input, expected] of cases) {
+    it(`renders ${name}`, () => {
+      assert.strictEqual(renderDescription(input), expected);
+    });
+  }
+
+  it("keeps the text of a Markdown table and drops its tags", () => {
+    const html = renderDescription(
+      "**Times**\n\n| Act | Start |\n|---|---|\n| Band | 7pm |",
+    );
+    assert.doesNotMatch(html, /<t/);
+    for (const cell of ["Act", "Start", "Band", "7pm"]) {
+      assert.ok(html.includes(cell), cell);
+    }
   });
 });

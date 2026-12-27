@@ -1,5 +1,5 @@
 import { appendRsvpControl } from "../ui/rsvp-form.js";
-import { renderDescription } from "../util/description.js";
+import { isSafeLinkUrl, renderDescription } from "../util/description.js";
 import { isLinkTag } from "../util/tags.js";
 import { createElement } from "./helpers.js";
 
@@ -25,9 +25,12 @@ export function renderEntryBody(container, event, config) {
     container.appendChild(desc);
   }
 
-  if (event.attachments && event.attachments.length > 0) {
+  const attachments = (event.attachments || []).filter((att) =>
+    isSafeLinkUrl(att.url, config),
+  );
+  if (attachments.length > 0) {
     const attachDiv = createElement("div", "already-detail-attachments");
-    for (const att of event.attachments) {
+    for (const att of attachments) {
       const a = createElement("a", "already-detail-attachment", {
         href: att.url,
         target: "_blank",
@@ -44,7 +47,7 @@ export function renderEntryBody(container, event, config) {
   const allLinks = [
     ...(event.links || []),
     ...urlTags.map((t) => ({ label: titleCase(t.key), url: t.value })),
-  ];
+  ].filter((link) => isSafeLinkUrl(link.url, config));
 
   if (allLinks.length > 0) {
     const linksDiv = createElement("div", "already-detail-links");

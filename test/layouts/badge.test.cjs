@@ -299,6 +299,14 @@ describe("badge layout", () => {
     assert.strictEqual(el.querySelector(".already-card__footer"), null);
   });
 
+  it("omits action footer when htmlLink could run script", () => {
+    const el = render(
+      createTestEvent({ htmlLink: "javascript:x()" }),
+      baseOptions,
+    );
+    assert.strictEqual(el.querySelector(".already-card__footer"), null);
+  });
+
   it("shows only date (no middot or time) for allDay events", () => {
     const el = render(
       createTestEvent({ start: "2026-04-15T00:00:00Z", allDay: true }),

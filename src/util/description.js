@@ -195,6 +195,7 @@ function dropNullishValues(obj) {
  *   empty array or Set IS respected (not coerced to the default — the `||`
  *   fallback only catches `null`/`undefined`/missing), so passing `[]`
  *   correctly means "allow zero tags, hoist everything to text".
+ *   `noscript` is dropped even when listed.
  * @param {object} [config.sanitization.allowedAttrs] - per-tag attribute
  *   allow-list. Per-tag MERGE with the defaults — keys you provide override
  *   that tag's allow-list, keys you omit fall back to the default. Per-tag
@@ -217,6 +218,9 @@ export function sanitizeHtml(html, config) {
   const allowedTags = new Set(
     sanitization?.allowedTags || DEFAULT_ALLOWED_TAGS,
   );
+  // Never allowed: the parser below reads its content as elements and the live
+  // page reads it as text, so what is cleaned is not what the page would show.
+  allowedTags.delete("noscript");
   // Drop null/undefined per-tag values from user input BEFORE merging so they
   // don't shadow the default for that tag (e.g. `{ a: null }` → keep default).
   // Normalize both options to arrays so callers may pass arrays OR Sets
@@ -230,7 +234,11 @@ export function sanitizeHtml(html, config) {
     ...dropNullishValues(sanitization?.allowedUrlSchemes ?? {}),
   });
 
-  const div = document.createElement("div");
+  // Parse in a document that has no window. An element of the live document can
+  // run event handlers from the markup, even after the walk below detaches it.
+  const div = document.implementation
+    .createHTMLDocument("")
+    .createElement("div");
   div.innerHTML = html;
   sanitizeNode(div, allowedTags, allowedAttrs, allowedUrlSchemes);
   return div.innerHTML;
@@ -257,6 +265,18 @@ function isUrlSchemeAllowed(url, allowedSchemes) {
   if (!match) return true; // no scheme → relative URL, allow
   const scheme = match[1].toLowerCase();
   return allowedSchemes.includes(scheme);
+}
+
+/**
+ * True if `url` may be the href of a link taken from an event's data. Applies
+ * the scheme list that `<a href>` in a description gets, so a `javascript:`
+ * URL is refused and a relative one is accepted.
+ */
+export function isSafeLinkUrl(url, config) {
+  if (typeof url !== "string" || url === "") return false;
+  const schemes =
+    config?.sanitization?.allowedUrlSchemes?.a ?? DEFAULT_ALLOWED_URL_SCHEMES.a;
+  return isUrlSchemeAllowed(url, Array.from(schemes));
 }
 
 /**
@@ -299,6 +319,16 @@ function mergeRelTokens(existing) {
 }
 
 /**
+ * Read `name` from an untrusted node through the getter on `proto`. In a
+ * browser, a form's named controls replace the form's own properties: with
+ * `<input name="nodeType">` inside it, `form.nodeType` is the input. Reading or
+ * calling a member on the node itself would let the markup steer the walk.
+ */
+function readFrom(proto, node, name) {
+  return Reflect.get(proto, name, node);
+}
+
+/**
  * Strip attributes whose name isn't in `allowedNames`. For `href` on <a> and
  * `src` on <img>, additionally validate the URL scheme — if the scheme isn't
  * on the allow-list, drop the attribute (but keep the element so link text /
@@ -308,13 +338,14 @@ function mergeRelTokens(existing) {
  * `noopener noreferrer` — see FORCED_BLANK_REL_TOKENS for rationale.
  */
 function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
-  const tag = element.tagName.toLowerCase();
+  const { getAttribute, removeAttribute, setAttribute } = Element.prototype;
+  const tag = readFrom(Node.prototype, element, "nodeName").toLowerCase();
   const allowedNames = allowedAttrs[tag] || [];
   const schemes = allowedUrlSchemes[tag];
-  const attrs = Array.from(element.attributes);
+  const attrs = Array.from(readFrom(Element.prototype, element, "attributes"));
   for (const attr of attrs) {
     if (!allowedNames.includes(attr.name)) {
-      element.removeAttribute(attr.name);
+      removeAttribute.call(element, attr.name);
       continue;
     }
     // URL-scheme validation for href/src (only when this tag has a scheme list).
@@ -324,7 +355,7 @@ function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
         (tag === "img" && attr.name === "src")) &&
       !isUrlSchemeAllowed(attr.value, schemes)
     ) {
-      element.removeAttribute(attr.name);
+      removeAttribute.call(element, attr.name);
     }
   }
 
@@ -335,9 +366,13 @@ function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
   // unrelated hints (external/nofollow/etc.).
   if (
     tag === "a" &&
-    (element.getAttribute("target") || "").toLowerCase() === "_blank"
+    (getAttribute.call(element, "target") || "").toLowerCase() === "_blank"
   ) {
-    element.setAttribute("rel", mergeRelTokens(element.getAttribute("rel")));
+    setAttribute.call(
+      element,
+      "rel",
+      mergeRelTokens(getAttribute.call(element, "rel")),
+    );
   }
 }
 
@@ -359,27 +394,31 @@ function sanitizeAttributes(element, allowedAttrs, allowedUrlSchemes) {
  * doesn't wonder why they aren't filtered.
  */
 function sanitizeNode(node, allowedTags, allowedAttrs, allowedUrlSchemes) {
-  let child = node.firstChild;
+  const proto = Node.prototype;
+  const { insertBefore, removeChild } = proto;
+  let child = readFrom(proto, node, "firstChild");
   while (child) {
-    const next = child.nextSibling;
-    if (child.nodeType === Node.ELEMENT_NODE) {
-      const tag = child.tagName.toLowerCase();
+    const next = readFrom(proto, child, "nextSibling");
+    if (readFrom(proto, child, "nodeType") === Node.ELEMENT_NODE) {
+      const tag = readFrom(proto, child, "nodeName").toLowerCase();
       if (!allowedTags.has(tag)) {
         if (RAW_TEXT_ELEMENTS_SET.has(tag)) {
           // Drop entirely — no hoisting. Preserves the safety property that
           // `<script>alert(1)</script>` produces no visible text.
-          node.removeChild(child);
+          removeChild.call(node, child);
           child = next;
           continue;
         }
         // Hoist children, then remove the wrapper. Advance the cursor to the
         // first hoisted child so the loop re-examines it (otherwise newly
         // hoisted siblings would be skipped).
-        const firstHoisted = child.firstChild;
-        while (child.firstChild) {
-          node.insertBefore(child.firstChild, child);
+        const firstHoisted = readFrom(proto, child, "firstChild");
+        let hoisted = firstHoisted;
+        while (hoisted) {
+          insertBefore.call(node, hoisted, child);
+          hoisted = readFrom(proto, child, "firstChild");
         }
-        node.removeChild(child);
+        removeChild.call(node, child);
         child = firstHoisted ?? next;
         continue;
       }

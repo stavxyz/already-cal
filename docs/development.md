@@ -84,6 +84,7 @@ test/
 ├── set-config.test.cjs     # setConfig() and destroy() lifecycle tests
 ├── postmessage.test.cjs    # postMessage listener tests
 ├── a11y/cards.test.cjs     # axe-core over every layout and view (see Accessibility check)
+├── browser/                # Hostile descriptions in browsers; not part of npm test
 └── ...                     # Mirrors src/ structure (directives, links, images, etc.)
 ```
 
@@ -128,6 +129,14 @@ npm run test:coverage    # run with c8 coverage report
 ### Accessibility check
 
 `test/a11y/cards.test.cjs` renders every built-in layout in the grid view with the RSVP form closed and then open, every built-in layout in the list view, the month, week, and day views, a composite's detail view, and the hover popover, and runs [axe-core](https://github.com/dequelabs/axe-core) over each with the rules `nested-interactive`, `button-name`, `link-name`, `aria-allowed-attr`, `aria-roles`, `aria-valid-attr-value`, and `duplicate-id-active`. A plain assertion in the same file checks that two RSVP buttons on one page are named after their own events, which axe cannot see. Colour-contrast rules are off because jsdom has no rendering engine, and `region` because it is a page-level landmark check that does not apply to a widget fragment. `focus-order-semantics` is left out although it runs under jsdom: axe tags it experimental, so a later axe release could change what it reports. It runs as part of `npm test`; to run it alone: `node --test test/a11y/cards.test.cjs`.
+
+### Hostile descriptions in browsers
+
+`test/browser/description-handlers.cjs` renders a set of hostile event descriptions in Chromium, Firefox, and WebKit, and fails if one runs a handler or stops the render. Run it after a change to `src/util/description.js`: jsdom runs no event handlers, so `npm test` cannot show this. Playwright is not a dependency of this package, so pass the folder of an installed copy:
+
+```bash
+node test/browser/description-handlers.cjs /path/to/node_modules/playwright
+```
 
 ### Coverage thresholds
 

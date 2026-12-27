@@ -382,6 +382,16 @@ describe("stripComments", () => {
       assert.ok(Date.now() - started < 2000, "took too long");
     });
 
+    it("does not read a long tag-like word again for every comment", () => {
+      const word = `<${"a".repeat(100000)}`;
+      const started = Date.now();
+      assert.strictEqual(
+        stripComments(word + "<p>// c</p>".repeat(10000)),
+        word,
+      );
+      assert.ok(Date.now() - started < 1000, "took too long");
+    });
+
     it("agrees with the feed's line breaks on a Google-style description", () => {
       assert.strictEqual(
         stripComments(

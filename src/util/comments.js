@@ -69,8 +69,9 @@ function commentAt(text, pos) {
 
 // Sticky twin of BREAK_RE for a look at one position.
 const BREAK_AT_RE = new RegExp(BREAK_RE.source, "iy");
-// A string that is one opening tag.
-const OPENER_RE = /^<([a-z][a-z0-9]*)(?![\w-])[^<>]{0,1024}>$/i;
+// A string that is one opening tag. The name has a limit, above the longest
+// block-level name, so that a long piece is not read to its end every time.
+const OPENER_RE = /^<([a-z][a-z0-9]{0,15})(?![\w-])[^<>]{0,1024}>$/i;
 const CLOSERS = new Map();
 
 // A newline or <br> at `pos`, so the caller can take it with a comment it

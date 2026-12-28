@@ -28,7 +28,10 @@ function mount(extra) {
     el: container,
     defaultView: "month",
     data: {
-      events: [createTestEvent({ id: "e1", title: "Gig" })],
+      events: [
+        createTestEvent({ id: "e1", title: "Gig" }),
+        createTestEvent({ id: "e2", title: "Other" }),
+      ],
       calendar: { name: "Test Cal", description: "", timezone: "UTC" },
     },
     ...extra,
@@ -131,6 +134,31 @@ describe("an event the host declines after the calendar is shown", () => {
     );
   });
 
+  it("keeps the tag filters", async () => {
+    const container = mount({
+      onEventClick: () => false,
+      data: {
+        events: [
+          createTestEvent({
+            id: "e1",
+            title: "Gig",
+            tags: [{ key: "tag", value: "jazz" }],
+          }),
+        ],
+        calendar: { name: "Test Cal", description: "", timezone: "UTC" },
+      },
+    });
+    await until(() => container.querySelector(".already-list"));
+    const filters = container.querySelector(".already-tag-filter").innerHTML;
+    assert.match(filters, /jazz/);
+    window.location.hash = "#event/e1";
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(
+      container.querySelector(".already-tag-filter").innerHTML,
+      filters,
+    );
+  });
+
   it("leaves an open event open", async () => {
     let declined = false;
     const container = mount({
@@ -139,10 +167,18 @@ describe("an event the host declines after the calendar is shown", () => {
     });
     await until(() => container.querySelector(".already-detail-back"));
     declined = true;
-    window.location.hash = "#event/e1";
+    window.location.hash = "#event/e2";
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(container.querySelector(".already-detail-back"));
     assert.strictEqual(container.querySelector(".already-list"), null);
+
+    // A later re-render shows the open event, not the declined one.
+    declined = false;
+    mounted.instance.setConfig({ pageSize: 5 });
+    assert.match(
+      container.querySelector(".already-detail-title").textContent,
+      /Gig/,
+    );
   });
 });
 
@@ -209,10 +245,97 @@ describe("the view that Back and Retry return to", () => {
     });
   }
 
+  it("is the default view when mobileDefaultView is empty", async () => {
+    const { container } = await open(
+      "/#event/e1",
+      { mobileDefaultView: null },
+      NARROW,
+    );
+    await leave(container);
+    assert.ok(container.querySelector(".already-month"));
+    assert.strictEqual(window.location.hash, "#month");
+  });
+
+  it("is reached from a translated error", async () => {
+    const i18n = { eventNotFound: "Introuvable" };
+    const { container } = await open("/#event/gone", { i18n }, WIDE);
+    await until(() => container.querySelector(".already-error"));
+    assert.match(
+      container.querySelector(".already-error").textContent,
+      /Introuvable/,
+    );
+    await leave(container);
+    assert.ok(container.querySelector(".already-month"));
+  });
+
   it("is the month view when defaultView is empty", async () => {
     const { container } = await open("/#event/e1", { defaultView: null }, WIDE);
     await leave(container);
     assert.ok(container.querySelector(".already-month"));
     assert.strictEqual(window.location.hash, "#month");
   });
+});
+
+describe("the calendar around an event", () => {
+  const show = (hash, extra) => {
+    window.history.replaceState({}, "", `/${hash}`);
+    return mount(extra);
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const back = async (container) => {
+    window.location.hash = "#event/e1";
+    await until(() => container.querySelector(".already-detail-back"));
+    container.querySelector(".already-detail-back").click();
+    await until(() => !container.querySelector(".already-detail-back"));
+  };
+
+  it("goes Back to the day the arrows moved to", async () => {
+    const container = show("#day/2099-06-15");
+    await until(() => container.querySelector(".already-day-next"));
+    container.querySelector(".already-day-next").click();
+    container.querySelector(".already-day-next").click();
+    container.querySelector(".already-day-prev").click();
+    await back(container);
+    assert.match(container.textContent, /June 16, 2099/);
+    assert.strictEqual(window.location.hash, "#day/2099-06-16");
+  });
+
+  it("goes Back to the view that setConfig chose, not to the day", async () => {
+    const container = show("#day/2099-06-15");
+    await until(() => container.querySelector(".already-day"));
+    mounted.instance.setConfig({ defaultView: "grid" });
+    await until(() => container.querySelector(".already-grid"));
+    await back(container);
+    assert.ok(container.querySelector(".already-grid"));
+    assert.strictEqual(window.location.hash, "#grid");
+  });
+
+  it("stays on the month shown when the host declines an event", async () => {
+    const container = show("#month", { onEventClick: () => false });
+    await until(() => container.querySelector(".already-month"));
+    const first = container.querySelector(".already-month").textContent;
+    container.querySelector('[aria-label="Next month"]').click();
+    const next = container.querySelector(".already-month").textContent;
+    assert.notStrictEqual(next, first);
+    window.location.hash = "#event/e1";
+    await settle();
+    assert.strictEqual(
+      container.querySelector(".already-month").textContent,
+      next,
+    );
+  });
+
+  for (const [hash, selector, text] of [
+    ["#month", ".already-month", /./],
+    ["#day/2099-06-15", ".already-day", /June 15, 2099/],
+  ]) {
+    it(`opens on ${hash} when the host declines initialEvent`, async () => {
+      const container = show(hash, {
+        initialEvent: "e1",
+        onEventClick: () => false,
+      });
+      await until(() => container.querySelector(selector));
+      assert.match(container.querySelector(selector).textContent, text);
+    });
+  }
 });

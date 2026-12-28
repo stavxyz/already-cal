@@ -337,9 +337,8 @@ export function init(userConfig) {
 
   const isMobile = () => window.innerWidth < config.mobileBreakpoint;
   const startView = () =>
-    isMobile()
-      ? config.mobileDefaultView
-      : savedOrDefaultView(config.defaultView, config.views, config);
+    (isMobile() && config.mobileDefaultView) ||
+    savedOrDefaultView(config.defaultView, config.views, config);
 
   // OG meta tag management
   let originalMeta = null;
@@ -456,14 +455,18 @@ export function init(userConfig) {
     };
   }
 
-  // Back, and Retry when an event is not found: return to the calendar as the
-  // visitor last had it, or else to what the page would have opened on.
-  function leaveEvent() {
+  // The calendar as the visitor last had it, or else what the page would have
+  // opened on without the event. Never an event.
+  function calendarTarget() {
+    if (lastView) return { view: lastView, date: lastDate };
     const named = parseHash();
-    let target = { view: startView() };
-    if (lastView) target = { view: lastView, date: lastDate };
-    else if (named && named.view !== "detail") target = named;
+    if (named && named.view !== "detail") return named;
+    return { view: startView() };
+  }
 
+  // Back, and Retry when an event is not found.
+  function leaveEvent() {
+    const target = calendarTarget();
     const before = window.location.hash;
     if (target.date) setDayView(target.date, config);
     else setView(target.view, config);
@@ -478,6 +481,25 @@ export function init(userConfig) {
     // permanently. Month and week nav re-render through their own view
     // functions rather than here, so those close separately.
     closeEventPopover(el);
+
+    // The id may name a top-level event, a composite's part, or a hidden
+    // entry. All three resolve through the one lookup.
+    const found =
+      viewState.view === "detail"
+        ? (composition?.lookup(viewState.eventId) ?? null)
+        : null;
+    if (found && config.onEventClick) {
+      // The callback gets the object for the entry the link names: the part
+      // for a part's link, the composed parent otherwise.
+      const result = config.onEventClick(found.part ?? found.event, "detail");
+      if (result === false) {
+        // The host shows the event itself, so the page stays as it is. On the
+        // first render that is only the loading animation.
+        if (!lastViewState) renderView(calendarTarget());
+        return;
+      }
+    }
+
     // Tear down the prior detail-view share button's pending revert timer
     // before this render replaces it, so a stale timer can't fire late.
     viewContainer.querySelector(".already-detail-share")?.destroy?.();
@@ -487,7 +509,6 @@ export function init(userConfig) {
     headerContainer
       .querySelector(".already-header-share")
       ?.toggleAttribute("hidden", viewState.view === "detail");
-    const previous = lastViewState;
     lastViewState = viewState;
     const allEvents = getFilteredEvents();
     const timezone = calendar?.timezone || "UTC";
@@ -527,7 +548,8 @@ export function init(userConfig) {
         config,
       );
       lastView = viewState.view;
-      lastDate = viewState.date;
+      // setConfig can change the view and leave the date behind.
+      lastDate = viewState.view === "day" ? viewState.date : undefined;
     }
 
     updateStickyOffsets(
@@ -567,7 +589,17 @@ export function init(userConfig) {
         const dayDate = viewState.date
           ? parseDateKey(viewState.date)
           : currentDate;
-        renderDayView(viewContainer, dayPlacement(), timezone, dayDate, config);
+        renderDayView(
+          viewContainer,
+          dayPlacement(),
+          timezone,
+          dayDate,
+          config,
+          (date) => {
+            lastDate = date;
+            lastViewState = { view: "day", date };
+          },
+        );
         break;
       }
       case "grid": {
@@ -605,25 +637,8 @@ export function init(userConfig) {
         break;
       }
       case "detail": {
-        // The id may name a top-level event, a composite's part, or a hidden
-        // entry. All three resolve through the one lookup.
-        const found = composition?.lookup(viewState.eventId) ?? null;
         if (found) {
           const { event, part } = found;
-          if (config.onEventClick) {
-            // The callback gets the object for the entry the link names: the
-            // part for a part's link, the composed parent otherwise.
-            const result = config.onEventClick(part ?? event, "detail");
-            if (result === false) {
-              // The host shows the event itself, so what was on the page
-              // stays: an open event as it is, a calendar with the header
-              // and filters this render took away, and on a first render the
-              // view to start on, in place of the loading animation.
-              if (previous?.view === "detail") lastViewState = previous;
-              else renderView(previous ?? { view: startView() });
-              return;
-            }
-          }
           setEventMeta(event);
           selectorContainer.innerHTML = "";
           renderDetailView(viewContainer, event, timezone, leaveEvent, config, {

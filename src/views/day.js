@@ -9,13 +9,17 @@ import {
   sortFeatured,
 } from "./helpers.js";
 
-/** Render the single-day event list view. */
+/**
+ * Render the single-day event list view. `onDate` is told the day, as
+ * YYYY-MM-DD, that the previous and next buttons move to.
+ */
 export function renderDayView(
   container,
   placement,
   timezone,
   currentDate,
   config,
+  onDate,
 ) {
   config = config || {};
   const locale = config.locale;
@@ -32,6 +36,11 @@ export function renderDayView(
   // Navigation
   const nav = createElement("div", "already-day-nav");
 
+  const show = (date) => {
+    onDate?.(toDateKey(date));
+    renderDayView(container, placement, timezone, date, config, onDate);
+  };
+
   const prevBtn = createElement("button", "already-day-prev", {
     "aria-label": "Previous day",
   });
@@ -39,7 +48,7 @@ export function renderDayView(
   prevBtn.addEventListener("click", () => {
     const prev = new Date(currentDate);
     prev.setDate(prev.getDate() - 1);
-    renderDayView(container, placement, timezone, prev, config);
+    show(prev);
   });
   nav.appendChild(prevBtn);
 
@@ -54,7 +63,7 @@ export function renderDayView(
   nextBtn.addEventListener("click", () => {
     const next = new Date(currentDate);
     next.setDate(next.getDate() + 1);
-    renderDayView(container, placement, timezone, next, config);
+    show(next);
   });
   nav.appendChild(nextBtn);
 

@@ -53,7 +53,9 @@ export function renderDayView(
   nav.appendChild(prevBtn);
 
   const title = createElement("span", "already-day-title");
-  title.textContent = formatDate(currentDate.toISOString(), timezone, locale);
+  // The key, not the instant: read in the calendar's zone, a viewer's day can
+  // fall on another date.
+  title.textContent = formatDate(toDateKey(currentDate), timezone, locale);
   nav.appendChild(title);
 
   const nextBtn = createElement("button", "already-day-next", {

@@ -6299,7 +6299,7 @@ ${text}</tr>
     });
     nav.appendChild(prevBtn);
     const title = createElement("span", "already-day-title");
-    title.textContent = formatDate(currentDate.toISOString(), timezone, locale);
+    title.textContent = formatDate(toDateKey(currentDate), timezone, locale);
     nav.appendChild(title);
     const nextBtn = createElement("button", "already-day-next", {
       "aria-label": "Next day"
@@ -6983,8 +6983,8 @@ ${text}</tr>
     const dayViewEnabled = !config.views || config.views.includes("day");
     const week = createElement("div", "already-week");
     const nav = createElement("div", "already-week-nav");
-    const startLabel = formatDateShort(dates[0].toISOString(), timezone, locale);
-    const endLabel = formatDateShort(dates[6].toISOString(), timezone, locale);
+    const startLabel = formatDateShort(toDateKey(dates[0]), timezone, locale);
+    const endLabel = formatDateShort(toDateKey(dates[6]), timezone, locale);
     const prevBtn = createElement("button", "already-week-prev", {
       "aria-label": "Previous week"
     });
@@ -7515,7 +7515,7 @@ ${text}</tr>
           () => {
             showPast = !showPast;
             paginationState = { futureCount: 0, pastCount: 0 };
-            renderView(viewState);
+            renderView(lastViewState);
           },
           config
         );
@@ -7528,7 +7528,7 @@ ${text}</tr>
           hasPastEvents(),
           () => {
             showPast = true;
-            renderView(viewState);
+            renderView(lastViewState);
           },
           config
         );

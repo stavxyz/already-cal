@@ -43,8 +43,9 @@ export function renderWeekView(
 
   // Navigation
   const nav = createElement("div", "already-week-nav");
-  const startLabel = formatDateShort(dates[0].toISOString(), timezone, locale);
-  const endLabel = formatDateShort(dates[6].toISOString(), timezone, locale);
+  // Keys, not instants: see the title in day.js.
+  const startLabel = formatDateShort(toDateKey(dates[0]), timezone, locale);
+  const endLabel = formatDateShort(toDateKey(dates[6]), timezone, locale);
 
   const prevBtn = createElement("button", "already-week-prev", {
     "aria-label": "Previous week",

@@ -300,6 +300,33 @@ describe("the calendar around an event", () => {
     assert.strictEqual(window.location.hash, "#day/2099-06-16");
   });
 
+  it("stays on the day the arrows moved to when past events are shown", async () => {
+    const container = show("#day/2099-06-15", {
+      data: {
+        events: [
+          createTestEvent({
+            id: "old",
+            start: "2020-01-01T10:00:00Z",
+            end: "2020-01-01T11:00:00Z",
+          }),
+          createTestEvent({
+            id: "new",
+            start: "2099-06-16T10:00:00Z",
+            end: "2099-06-16T11:00:00Z",
+          }),
+        ],
+        calendar: { name: "Test Cal", description: "", timezone: "UTC" },
+      },
+    });
+    await until(() => container.querySelector(".already-day-next"));
+    container.querySelector(".already-day-next").click();
+    container.querySelector(".already-past-toggle").click();
+    assert.match(
+      container.querySelector(".already-day-title").textContent,
+      /June 16, 2099/,
+    );
+  });
+
   it("goes Back to the view that setConfig chose, not to the day", async () => {
     const container = show("#day/2099-06-15");
     await until(() => container.querySelector(".already-day"));

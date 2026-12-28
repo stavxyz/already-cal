@@ -665,7 +665,7 @@ export function init(userConfig) {
         () => {
           showPast = !showPast;
           paginationState = { futureCount: 0, pastCount: 0 };
-          renderView(viewState);
+          renderView(lastViewState);
         },
         config,
       );
@@ -680,7 +680,7 @@ export function init(userConfig) {
         hasPastEvents(),
         () => {
           showPast = true;
-          renderView(viewState);
+          renderView(lastViewState);
         },
         config,
       );

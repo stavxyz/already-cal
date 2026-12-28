@@ -177,7 +177,7 @@ Resolve a custom `onRsvp` with `{ partySize }` to confirm, or reject to show a f
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `mobileBreakpoint` | `number` | `768` | Width in pixels below which mobile behavior activates |
-| `mobileDefaultView` | `string` | `'list'` | Default view on mobile (when no hash is set) |
+| `mobileDefaultView` | `string` | `'list'` | Default view on mobile (when neither `initialEvent` nor the URL says what to open) |
 | `mobileHiddenViews` | `string[]` | `['week']` | Views hidden from the selector on mobile |
 
 ## Sticky Header

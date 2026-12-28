@@ -16,6 +16,7 @@ afterEach(() => {
   }
   delete navigator.share;
   delete navigator.clipboard;
+  sessionStorage.clear();
 });
 
 function mount(extra) {

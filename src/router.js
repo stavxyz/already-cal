@@ -98,7 +98,7 @@ function forgetOldSaved(key) {
   try {
     localStorage.removeItem(key);
   } catch {
-    // Nothing can be stored here, so nothing is left over.
+    // Storage is blocked, so an old entry cannot be reached.
   }
 }
 

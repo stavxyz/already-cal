@@ -77,7 +77,7 @@ Composition is in `src/composite.js`: the grouping, the lookup from an id to its
    - Guards against `destroyed` flag after await (in case `destroy()` was called during load)
    - Calls `onDataLoad` with the flat data, then composes the events once via `composeEvents()` and keeps the composed result
    - Renders the sticky header (calendar name, description, subscribe button) via `renderHeader(headerContainer, ...)` after data loads
-   - Determines initial view via `getInitialView()` (priority: `initialEvent` > URL hash/path > sessionStorage > `defaultView`). On mobile, `mobileDefaultView` overrides when neither the hash nor the path names a route.
+   - Determines initial view via `getInitialView()` (priority: `initialEvent` > URL hash/path > sessionStorage > `defaultView`). On mobile, `mobileDefaultView` overrides when neither `initialEvent`, the hash nor the path says what to open.
    - Calls `renderView()` with the initial view state
    - Registers a `hashchange` listener via `onHashChange()`
 6. Registers event listeners: `resize` (sticky offset recalculation) and `message` (postMessage API)

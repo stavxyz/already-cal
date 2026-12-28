@@ -2,9 +2,9 @@ require("./setup-dom.cjs");
 const { describe, it, before, after, afterEach } = require("node:test");
 const assert = require("node:assert");
 
-let eventHref, parseHash, onHashChange, getInitialView, setView;
+let eventHref, parseHash, onHashChange, getInitialView, setView, setDayView;
 before(async () => {
-  ({ eventHref, parseHash, onHashChange, getInitialView, setView } =
+  ({ eventHref, parseHash, onHashChange, getInitialView, setView, setDayView } =
     await import("../src/router.js"));
 });
 afterEach(() => {
@@ -52,17 +52,27 @@ describe("the remembered view", () => {
 
   it("lasts for the tab and leaves nothing in localStorage", () => {
     setView("grid", {});
+    // Read before getInitialView, which deletes this key from localStorage.
+    assert.strictEqual(localStorage.length, 0);
     clearHash();
     assert.deepStrictEqual(getInitialView("month", views, {}), {
       view: "grid",
     });
-    assert.strictEqual(localStorage.length, 0);
 
     // A new tab starts with an empty sessionStorage.
     sessionStorage.clear();
     assert.deepStrictEqual(getInitialView("month", views, {}), {
       view: "month",
     });
+  });
+
+  it("remembers the day view a date opened", () => {
+    setDayView("2026-04-04", {});
+    clearHash();
+    assert.strictEqual(
+      getInitialView("month", ["month", "day"], {}).view,
+      "day",
+    );
   });
 
   it("is kept apart for each storageKeyPrefix", () => {
@@ -80,6 +90,15 @@ describe("the remembered view", () => {
     assert.strictEqual(getInitialView("month", views, {}).view, "month");
     assert.strictEqual(localStorage.getItem("already-view"), null);
     assert.strictEqual(localStorage.getItem("host-page-setting"), "kept");
+  });
+
+  it("deletes the old entry when initialEvent names the view", () => {
+    localStorage.setItem("already-view", "list");
+    assert.strictEqual(
+      getInitialView("month", views, { initialEvent: "e1" }).view,
+      "detail",
+    );
+    assert.strictEqual(localStorage.getItem("already-view"), null);
   });
 
   it("deletes the old entry when the URL names the view", () => {

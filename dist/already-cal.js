@@ -7533,7 +7533,7 @@ ${text}</tr>
       }
       renderHeader(headerContainer, calendar, config);
       const initial = getInitialView(config.defaultView, config.views, config);
-      if (isMobile() && !parseHash()) {
+      if (isMobile() && !config.initialEvent && !parseHash()) {
         initial.view = config.mobileDefaultView;
       }
       renderView(initial);

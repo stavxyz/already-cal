@@ -49,6 +49,19 @@ describe("the first view on a narrow screen", () => {
     await until(() => container.querySelector(".already-grid"));
     assert.strictEqual(container.querySelector(".already-month"), null);
   });
+
+  it("is the view that the hash names", async () => {
+    window.history.replaceState({}, "", "/#month");
+    const container = mount({});
+    await until(() => container.querySelector(".already-month"));
+    assert.strictEqual(container.querySelector(".already-list"), null);
+  });
+
+  it("is mobileDefaultView when the host declines the first event", async () => {
+    const container = mount({ initialEvent: "e1", onEventClick: () => false });
+    await until(() => container.querySelector(".already-list"));
+    assert.strictEqual(container.querySelector(".already-loading"), null);
+  });
 });
 
 describe("leaving an event that was the first view, on a narrow screen", () => {
@@ -93,7 +106,42 @@ describe("leaving an event that was the first view, on a narrow screen", () => {
     window.history.replaceState({}, "", "/#event/gone");
     const container = mount({});
     await until(() => container.querySelector(".already-error button"));
+    assert.match(
+      container.querySelector(".already-error").textContent,
+      /Event not found\./,
+    );
     container.querySelector(".already-error button").click();
     await atList(container);
+  });
+});
+
+describe("an event the host declines after the calendar is shown", () => {
+  it("leaves the calendar as it was", async () => {
+    const container = mount({
+      onEventClick: () => false,
+      shareUrl: "https://host.example/cal",
+    });
+    await until(() => container.querySelector(".already-list"));
+    window.location.hash = "#event/e1";
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(container.querySelector(".already-list"));
+    assert.strictEqual(
+      container.querySelector(".already-header-share").hasAttribute("hidden"),
+      false,
+    );
+  });
+
+  it("leaves an open event open", async () => {
+    let declined = false;
+    const container = mount({
+      initialEvent: "e1",
+      onEventClick: () => !declined,
+    });
+    await until(() => container.querySelector(".already-detail-back"));
+    declined = true;
+    window.location.hash = "#event/e1";
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(container.querySelector(".already-detail-back"));
+    assert.strictEqual(container.querySelector(".already-list"), null);
   });
 });

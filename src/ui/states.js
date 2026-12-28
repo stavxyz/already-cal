@@ -59,10 +59,14 @@ export function renderEmpty(container, hasPastEvents, onShowPast, config) {
   }
 }
 
-/** Render the error state with retry button (custom renderer or default). */
-export function renderError(container, message, onRetry, config) {
+/**
+ * Render the error state with retry button (custom renderer or default).
+ * `message` goes to a custom renderer. The default one shows `text`, or that
+ * the events could not be loaded, so that a raw error never reaches visitors.
+ */
+export function renderError(container, message, onRetry, config, text) {
   const i18n = config?.i18n || {};
-  const couldNotLoad = i18n.couldNotLoad || "Could not load events.";
+  const shown = text || i18n.couldNotLoad || "Could not load events.";
   const retry = i18n.retry || "Retry";
 
   if (config?.renderError) {
@@ -81,7 +85,7 @@ export function renderError(container, message, onRetry, config) {
 
   container.innerHTML = `
     <div class="already-error">
-      <p>${escapeHtml(couldNotLoad)}</p>
+      <p>${escapeHtml(shown)}</p>
       <button class="already-error-retry">${escapeHtml(retry)}</button>
     </div>`;
   container

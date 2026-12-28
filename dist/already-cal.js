@@ -5968,9 +5968,9 @@ ${text}</tr>
       container.querySelector(".already-empty-past-link")?.addEventListener("click", onShowPast);
     }
   }
-  function renderError(container, message, onRetry, config) {
+  function renderError(container, message, onRetry, config, text) {
     const i18n = config?.i18n || {};
-    const couldNotLoad = i18n.couldNotLoad || "Could not load events.";
+    const shown = text || i18n.couldNotLoad || "Could not load events.";
     const retry = i18n.retry || "Retry";
     if (config?.renderError) {
       const result = config.renderError({ message });
@@ -5984,7 +5984,7 @@ ${text}</tr>
     }
     container.innerHTML = `
     <div class="already-error">
-      <p>${escapeHtml(couldNotLoad)}</p>
+      <p>${escapeHtml(shown)}</p>
       <button class="already-error-retry">${escapeHtml(retry)}</button>
     </div>`;
     container.querySelector(".already-error-retry")?.addEventListener("click", onRetry);
@@ -7108,6 +7108,7 @@ ${text}</tr>
     showPastEvents: "Show past events",
     hidePastEvents: "Hide past events",
     couldNotLoad: "Could not load events.",
+    eventNotFound: "Event not found.",
     retry: "Retry",
     allDay: "All Day",
     noEventsThisDay: "No events this day.",
@@ -7354,6 +7355,7 @@ ${text}</tr>
       closeEventPopover(el);
       viewContainer.querySelector(".already-detail-share")?.destroy?.();
       headerContainer.querySelector(".already-header-share")?.toggleAttribute("hidden", viewState.view === "detail");
+      const previous = lastViewState;
       lastViewState = viewState;
       const allEvents = getFilteredEvents();
       const timezone = calendar?.timezone || "UTC";
@@ -7456,7 +7458,11 @@ ${text}</tr>
             const { event, part } = found;
             if (config.onEventClick) {
               const result = config.onEventClick(part ?? event, "detail");
-              if (result === false) return;
+              if (result === false) {
+                if (previous?.view === "detail") lastViewState = previous;
+                else renderView(previous ?? { view: startView() });
+                return;
+              }
             }
             setEventMeta(event);
             selectorContainer.innerHTML = "";
@@ -7476,9 +7482,10 @@ ${text}</tr>
           } else {
             renderError(
               viewContainer,
-              "Event not found.",
+              config.i18n.eventNotFound,
               () => renderView({ view: startView() }),
-              config
+              config,
+              config.i18n.eventNotFound
             );
           }
           return;

@@ -107,6 +107,7 @@ const I18N_DEFAULTS = {
   showPastEvents: "Show past events",
   hidePastEvents: "Hide past events",
   couldNotLoad: "Could not load events.",
+  eventNotFound: "Event not found.",
   retry: "Retry",
   allDay: "All Day",
   noEventsThisDay: "No events this day.",
@@ -465,6 +466,7 @@ export function init(userConfig) {
     headerContainer
       .querySelector(".already-header-share")
       ?.toggleAttribute("hidden", viewState.view === "detail");
+    const previous = lastViewState;
     lastViewState = viewState;
     const allEvents = getFilteredEvents();
     const timezone = calendar?.timezone || "UTC";
@@ -590,7 +592,15 @@ export function init(userConfig) {
             // The callback gets the object for the entry the link names: the
             // part for a part's link, the composed parent otherwise.
             const result = config.onEventClick(part ?? event, "detail");
-            if (result === false) return;
+            if (result === false) {
+              // The host shows the event itself, so what was on the page
+              // stays: an open event as it is, a calendar with the header
+              // and filters this render took away, and on a first render the
+              // view to start on, in place of the loading animation.
+              if (previous?.view === "detail") lastViewState = previous;
+              else renderView(previous ?? { view: startView() });
+              return;
+            }
           }
           setEventMeta(event);
           selectorContainer.innerHTML = "";
@@ -613,9 +623,10 @@ export function init(userConfig) {
         } else {
           renderError(
             viewContainer,
-            "Event not found.",
+            config.i18n.eventNotFound,
             () => renderView({ view: startView() }),
             config,
+            config.i18n.eventNotFound,
           );
         }
         return; // skip past toggle for detail

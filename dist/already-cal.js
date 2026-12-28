@@ -7260,6 +7260,7 @@ ${text}</tr>
       if (lastViewState) renderView(lastViewState);
     }, config);
     const isMobile = () => window.innerWidth < config.mobileBreakpoint;
+    const startView = () => isMobile() ? config.mobileDefaultView : config.defaultView;
     let originalMeta = null;
     function captureOriginalMeta() {
       originalMeta = {};
@@ -7464,7 +7465,10 @@ ${text}</tr>
               event,
               timezone,
               () => {
-                setView(lastView || config.defaultView, config);
+                const view = lastView || startView();
+                const unchanged = window.location.hash === `#${view}`;
+                setView(view, config);
+                if (unchanged) renderView({ view });
               },
               config,
               { focusPartId: part?.id }
@@ -7473,7 +7477,7 @@ ${text}</tr>
             renderError(
               viewContainer,
               "Event not found.",
-              () => renderView({ view: config.defaultView }),
+              () => renderView({ view: startView() }),
               config
             );
           }

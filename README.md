@@ -535,7 +535,7 @@ Already.init({
 });
 ```
 
-Priority order: `initialEvent` > URL hash/path > sessionStorage > `defaultView`.
+Priority order: `initialEvent` > URL hash/path > sessionStorage > `defaultView`. Below `mobileBreakpoint`, `mobileDefaultView` takes the place of the last two.
 
 **Note:** already-cal manages client-side OG meta tags (`og:title`, `og:description`, `og:image`) when viewing event details. This works for JavaScript-rendering crawlers (like Google) but social media crawlers (Facebook, Twitter) that don't execute JS will not see these tags. For full social sharing support, use server-side rendering or a prerender service.
 

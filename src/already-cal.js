@@ -332,6 +332,8 @@ export function init(userConfig) {
   }, config);
 
   const isMobile = () => window.innerWidth < config.mobileBreakpoint;
+  const startView = () =>
+    isMobile() ? config.mobileDefaultView : config.defaultView;
 
   // OG meta tag management
   let originalMeta = null;
@@ -597,7 +599,13 @@ export function init(userConfig) {
             event,
             timezone,
             () => {
-              setView(lastView || config.defaultView, config);
+              const view = lastView || startView();
+              // An event that initialEvent opened leaves the hash alone, so
+              // the hash can already name the view to go back to. Setting it
+              // again fires no hashchange, and nothing would render.
+              const unchanged = window.location.hash === `#${view}`;
+              setView(view, config);
+              if (unchanged) renderView({ view });
             },
             config,
             { focusPartId: part?.id },
@@ -606,7 +614,7 @@ export function init(userConfig) {
           renderError(
             viewContainer,
             "Event not found.",
-            () => renderView({ view: config.defaultView }),
+            () => renderView({ view: startView() }),
             config,
           );
         }

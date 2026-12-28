@@ -18,6 +18,7 @@ afterEach(() => {
   mounted.instance.destroy();
   mounted.container.remove();
   sessionStorage.clear();
+  window.history.replaceState({}, "", "/");
 });
 
 function mount(extra) {
@@ -47,5 +48,52 @@ describe("the first view on a narrow screen", () => {
     const container = mount({ mobileDefaultView: "grid" });
     await until(() => container.querySelector(".already-grid"));
     assert.strictEqual(container.querySelector(".already-month"), null);
+  });
+});
+
+describe("leaving an event that was the first view, on a narrow screen", () => {
+  const atList = (c) =>
+    until(() => c.querySelector(".already-list"), "the list");
+  const back = async (c) => {
+    await until(() => c.querySelector(".already-detail-back"), "the event");
+    c.querySelector(".already-detail-back").click();
+  };
+
+  it("goes Back to mobileDefaultView from initialEvent", async () => {
+    const container = mount({ initialEvent: "e1" });
+    await back(container);
+    await atList(container);
+    assert.strictEqual(window.location.hash, "#list");
+  });
+
+  it("goes Back when the hash already names that view", async () => {
+    window.history.replaceState({}, "", "/#list");
+    const container = mount({ initialEvent: "e1" });
+    await back(container);
+    await atList(container);
+    assert.strictEqual(container.querySelector(".already-detail"), null);
+  });
+
+  it("goes Back to mobileDefaultView from an event link", async () => {
+    window.history.replaceState({}, "", "/#event/e1");
+    const container = mount({});
+    await back(container);
+    await atList(container);
+  });
+
+  it("goes Back to mobileDefaultView from an event path", async () => {
+    window.history.replaceState({}, "", "/cal/event/e1");
+    const container = mount({});
+    await back(container);
+    await atList(container);
+    assert.strictEqual(window.location.pathname, "/cal/event/e1");
+  });
+
+  it("retries into mobileDefaultView when the event is not found", async () => {
+    window.history.replaceState({}, "", "/#event/gone");
+    const container = mount({});
+    await until(() => container.querySelector(".already-error button"));
+    container.querySelector(".already-error button").click();
+    await atList(container);
   });
 });

@@ -102,10 +102,16 @@ function forgetOldSaved(key) {
   }
 }
 
+/** The view to open on when neither the host nor the URL names one. */
+export function savedOrDefaultView(defaultView, enabledViews, config) {
+  const saved = readSaved(storageKey(config));
+  if (saved && enabledViews.includes(saved)) return saved;
+  return defaultView || "month";
+}
+
 /** Determine the initial view from config, URL, or sessionStorage. */
 export function getInitialView(defaultView, enabledViews, config) {
-  const key = storageKey(config);
-  forgetOldSaved(key);
+  forgetOldSaved(storageKey(config));
 
   // Priority: initialEvent > hash/path > sessionStorage > config default
   if (config?.initialEvent) {
@@ -115,12 +121,7 @@ export function getInitialView(defaultView, enabledViews, config) {
   const fromHash = parseHash();
   if (fromHash) return fromHash;
 
-  const saved = readSaved(key);
-  if (saved && enabledViews.includes(saved)) {
-    return { view: saved };
-  }
-
-  return { view: defaultView || "month" };
+  return { view: savedOrDefaultView(defaultView, enabledViews, config) };
 }
 
 /** Navigate to a view by setting the URL hash and saving to sessionStorage. */

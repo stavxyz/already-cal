@@ -6,6 +6,8 @@ import {
   getInitialView,
   onHashChange,
   parseHash,
+  savedOrDefaultView,
+  setDayView,
   setView,
   VALID_VIEWS,
 } from "./router.js";
@@ -107,6 +109,7 @@ const I18N_DEFAULTS = {
   showPastEvents: "Show past events",
   hidePastEvents: "Hide past events",
   couldNotLoad: "Could not load events.",
+  eventNotFound: "Event not found.",
   retry: "Retry",
   allDay: "All Day",
   noEventsThisDay: "No events this day.",
@@ -321,6 +324,7 @@ export function init(userConfig) {
   let showPast = config.showPastEvents;
   const currentDate = new Date();
   let lastView = null;
+  let lastDate; // the day lastView showed, when its route named one
   let lastViewState = null;
   // Single seam for share targets: returns the live view today; a future
   // date-window feature adds `date` here without touching call sites.
@@ -332,6 +336,9 @@ export function init(userConfig) {
   }, config);
 
   const isMobile = () => window.innerWidth < config.mobileBreakpoint;
+  const startView = () =>
+    (isMobile() && config.mobileDefaultView) ||
+    savedOrDefaultView(config.defaultView, config.views, config);
 
   // OG meta tag management
   let originalMeta = null;
@@ -448,12 +455,51 @@ export function init(userConfig) {
     };
   }
 
+  // The calendar as the visitor last had it, or else what the page would have
+  // opened on without the event. Never an event.
+  function calendarTarget() {
+    if (lastView) return { view: lastView, date: lastDate };
+    const named = parseHash();
+    if (named && named.view !== "detail") return named;
+    return { view: startView() };
+  }
+
+  // Back, and Retry when an event is not found.
+  function leaveEvent() {
+    const target = calendarTarget();
+    const before = window.location.hash;
+    if (target.date) setDayView(target.date, config);
+    else setView(target.view, config);
+    // An event that initialEvent opened leaves the hash alone, so the hash can
+    // already name the target. Setting it again fires no hashchange.
+    if (window.location.hash === before) renderView(target);
+  }
+
   function renderView(viewState) {
     // A re-render destroys the chip the pointer is sitting on, so no further
     // pointer event ever fires on it and an open card would hang there
     // permanently. Month and week nav re-render through their own view
     // functions rather than here, so those close separately.
     closeEventPopover(el);
+
+    // The id may name a top-level event, a composite's part, or a hidden
+    // entry. All three resolve through the one lookup.
+    const found =
+      viewState.view === "detail"
+        ? (composition?.lookup(viewState.eventId) ?? null)
+        : null;
+    if (found && config.onEventClick) {
+      // The callback gets the object for the entry the link names: the part
+      // for a part's link, the composed parent otherwise.
+      const result = config.onEventClick(found.part ?? found.event, "detail");
+      if (result === false) {
+        // The host shows the event itself, so the page stays as it is. On the
+        // first render that is only the loading animation.
+        if (!lastViewState) renderView(calendarTarget());
+        return;
+      }
+    }
+
     // Tear down the prior detail-view share button's pending revert timer
     // before this render replaces it, so a stale timer can't fire late.
     viewContainer.querySelector(".already-detail-share")?.destroy?.();
@@ -502,6 +548,8 @@ export function init(userConfig) {
         config,
       );
       lastView = viewState.view;
+      // setConfig can change the view and leave the date behind.
+      lastDate = viewState.view === "day" ? viewState.date : undefined;
     }
 
     updateStickyOffsets(
@@ -541,7 +589,17 @@ export function init(userConfig) {
         const dayDate = viewState.date
           ? parseDateKey(viewState.date)
           : currentDate;
-        renderDayView(viewContainer, dayPlacement(), timezone, dayDate, config);
+        renderDayView(
+          viewContainer,
+          dayPlacement(),
+          timezone,
+          dayDate,
+          config,
+          (date) => {
+            lastDate = date;
+            lastViewState = { view: "day", date };
+          },
+        );
         break;
       }
       case "grid": {
@@ -579,35 +637,20 @@ export function init(userConfig) {
         break;
       }
       case "detail": {
-        // The id may name a top-level event, a composite's part, or a hidden
-        // entry. All three resolve through the one lookup.
-        const found = composition?.lookup(viewState.eventId) ?? null;
         if (found) {
           const { event, part } = found;
-          if (config.onEventClick) {
-            // The callback gets the object for the entry the link names: the
-            // part for a part's link, the composed parent otherwise.
-            const result = config.onEventClick(part ?? event, "detail");
-            if (result === false) return;
-          }
           setEventMeta(event);
           selectorContainer.innerHTML = "";
-          renderDetailView(
-            viewContainer,
-            event,
-            timezone,
-            () => {
-              setView(lastView || config.defaultView, config);
-            },
-            config,
-            { focusPartId: part?.id },
-          );
+          renderDetailView(viewContainer, event, timezone, leaveEvent, config, {
+            focusPartId: part?.id,
+          });
         } else {
           renderError(
             viewContainer,
-            "Event not found.",
-            () => renderView({ view: config.defaultView }),
+            config.i18n.eventNotFound,
+            leaveEvent,
             config,
+            config.i18n.eventNotFound,
           );
         }
         return; // skip past toggle for detail
@@ -622,7 +665,7 @@ export function init(userConfig) {
         () => {
           showPast = !showPast;
           paginationState = { futureCount: 0, pastCount: 0 };
-          renderView(viewState);
+          renderView(lastViewState);
         },
         config,
       );
@@ -637,7 +680,7 @@ export function init(userConfig) {
         hasPastEvents(),
         () => {
           showPast = true;
-          renderView(viewState);
+          renderView(lastViewState);
         },
         config,
       );
@@ -681,7 +724,7 @@ export function init(userConfig) {
     // On mobile, override to mobileDefaultView unless the host page
     // (initialEvent) or the URL names what to open.
     if (isMobile() && !config.initialEvent && !parseHash()) {
-      initial.view = config.mobileDefaultView;
+      initial.view = startView();
     }
 
     renderView(initial);

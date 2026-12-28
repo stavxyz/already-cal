@@ -85,7 +85,7 @@ Already.init({
 | List | `#list` | Compact chronological list |
 | Detail | `#event/<id>` or `/event/<id>` | Two-column: image gallery + event info |
 
-Visitors can switch views via the selector bar, which includes inline SVG icons for each view. Their choice is kept in sessionStorage until the tab closes. Detail view shows an image gallery when an event has multiple images — tapping any image opens a fullscreen lightbox overlay (see [Event Images](#event-images) below).
+Visitors can switch views via the selector bar, which includes inline SVG icons for each view. Their choice is kept in sessionStorage until the tab closes. Below `mobileBreakpoint`, a page whose URL names no view opens on `mobileDefaultView` instead. Detail view shows an image gallery when an event has multiple images — tapping any image opens a fullscreen lightbox overlay (see [Event Images](#event-images) below).
 
 Grid and list views are paginated (default: 10 events per page, configurable via `pageSize`) with "Load more" and "Show earlier" buttons. Month, week, and day views show all events for their date range.
 
@@ -145,6 +145,7 @@ Already.init({
     showPastEvents: 'Show past events',
     hidePastEvents: 'Hide past events',
     couldNotLoad: 'Could not load events.',
+    eventNotFound: 'Event not found.',
     retry: 'Retry',
     allDay: 'All Day',
     noEventsThisDay: 'No events this day.',
@@ -535,7 +536,7 @@ Already.init({
 });
 ```
 
-Priority order: `initialEvent` > URL hash/path > sessionStorage > `defaultView`.
+Priority order: `initialEvent` > URL hash/path > sessionStorage > `defaultView`. Below `mobileBreakpoint`, `mobileDefaultView` takes the place of the last two.
 
 **Note:** already-cal manages client-side OG meta tags (`og:title`, `og:description`, `og:image`) when viewing event details. This works for JavaScript-rendering crawlers (like Google) but social media crawlers (Facebook, Twitter) that don't execute JS will not see these tags. For full social sharing support, use server-side rendering or a prerender service.
 

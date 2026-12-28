@@ -4453,19 +4453,19 @@ ${text}</tr>
     } catch {
     }
   }
+  function savedOrDefaultView(defaultView, enabledViews, config) {
+    const saved = readSaved(storageKey(config));
+    if (saved && enabledViews.includes(saved)) return saved;
+    return defaultView || "month";
+  }
   function getInitialView(defaultView, enabledViews, config) {
-    const key = storageKey(config);
-    forgetOldSaved(key);
+    forgetOldSaved(storageKey(config));
     if (config?.initialEvent) {
       return { view: "detail", eventId: config.initialEvent };
     }
     const fromHash = parseHash();
     if (fromHash) return fromHash;
-    const saved = readSaved(key);
-    if (saved && enabledViews.includes(saved)) {
-      return { view: saved };
-    }
-    return { view: defaultView || "month" };
+    return { view: savedOrDefaultView(defaultView, enabledViews, config) };
   }
   function setView(view, config) {
     window.location.hash = view;
@@ -5968,9 +5968,9 @@ ${text}</tr>
       container.querySelector(".already-empty-past-link")?.addEventListener("click", onShowPast);
     }
   }
-  function renderError(container, message, onRetry, config) {
+  function renderError(container, message, onRetry, config, text) {
     const i18n = config?.i18n || {};
-    const couldNotLoad = i18n.couldNotLoad || "Could not load events.";
+    const shown = text || i18n.couldNotLoad || "Could not load events.";
     const retry = i18n.retry || "Retry";
     if (config?.renderError) {
       const result = config.renderError({ message });
@@ -5984,7 +5984,7 @@ ${text}</tr>
     }
     container.innerHTML = `
     <div class="already-error">
-      <p>${escapeHtml(couldNotLoad)}</p>
+      <p>${escapeHtml(shown)}</p>
       <button class="already-error-retry">${escapeHtml(retry)}</button>
     </div>`;
     container.querySelector(".already-error-retry")?.addEventListener("click", onRetry);
@@ -6275,7 +6275,7 @@ ${text}</tr>
   }
 
   // src/views/day.js
-  function renderDayView(container, placement, timezone, currentDate, config) {
+  function renderDayView(container, placement, timezone, currentDate, config, onDate) {
     config = config || {};
     const locale = config.locale;
     const i18n = config.i18n || {};
@@ -6284,6 +6284,10 @@ ${text}</tr>
     const { byDay, sameDayParts } = placement;
     const day = createElement("div", "already-day");
     const nav = createElement("div", "already-day-nav");
+    const show = (date) => {
+      onDate?.(toDateKey(date));
+      renderDayView(container, placement, timezone, date, config, onDate);
+    };
     const prevBtn = createElement("button", "already-day-prev", {
       "aria-label": "Previous day"
     });
@@ -6291,11 +6295,11 @@ ${text}</tr>
     prevBtn.addEventListener("click", () => {
       const prev = new Date(currentDate);
       prev.setDate(prev.getDate() - 1);
-      renderDayView(container, placement, timezone, prev, config);
+      show(prev);
     });
     nav.appendChild(prevBtn);
     const title = createElement("span", "already-day-title");
-    title.textContent = formatDate(currentDate.toISOString(), timezone, locale);
+    title.textContent = formatDate(toDateKey(currentDate), timezone, locale);
     nav.appendChild(title);
     const nextBtn = createElement("button", "already-day-next", {
       "aria-label": "Next day"
@@ -6304,7 +6308,7 @@ ${text}</tr>
     nextBtn.addEventListener("click", () => {
       const next = new Date(currentDate);
       next.setDate(next.getDate() + 1);
-      renderDayView(container, placement, timezone, next, config);
+      show(next);
     });
     nav.appendChild(nextBtn);
     day.appendChild(nav);
@@ -6979,8 +6983,8 @@ ${text}</tr>
     const dayViewEnabled = !config.views || config.views.includes("day");
     const week = createElement("div", "already-week");
     const nav = createElement("div", "already-week-nav");
-    const startLabel = formatDateShort(dates[0].toISOString(), timezone, locale);
-    const endLabel = formatDateShort(dates[6].toISOString(), timezone, locale);
+    const startLabel = formatDateShort(toDateKey(dates[0]), timezone, locale);
+    const endLabel = formatDateShort(toDateKey(dates[6]), timezone, locale);
     const prevBtn = createElement("button", "already-week-prev", {
       "aria-label": "Previous week"
     });
@@ -7108,6 +7112,7 @@ ${text}</tr>
     showPastEvents: "Show past events",
     hidePastEvents: "Hide past events",
     couldNotLoad: "Could not load events.",
+    eventNotFound: "Event not found.",
     retry: "Retry",
     allDay: "All Day",
     noEventsThisDay: "No events this day.",
@@ -7252,6 +7257,7 @@ ${text}</tr>
     let showPast = config.showPastEvents;
     const currentDate = /* @__PURE__ */ new Date();
     let lastView = null;
+    let lastDate;
     let lastViewState = null;
     config.getShareState = () => ({ view: lastView });
     let paginationState = { futureCount: 0, pastCount: 0 };
@@ -7260,6 +7266,7 @@ ${text}</tr>
       if (lastViewState) renderView(lastViewState);
     }, config);
     const isMobile = () => window.innerWidth < config.mobileBreakpoint;
+    const startView = () => isMobile() && config.mobileDefaultView || savedOrDefaultView(config.defaultView, config.views, config);
     let originalMeta = null;
     function captureOriginalMeta() {
       originalMeta = {};
@@ -7349,8 +7356,29 @@ ${text}</tr>
         }
       };
     }
+    function calendarTarget() {
+      if (lastView) return { view: lastView, date: lastDate };
+      const named = parseHash();
+      if (named && named.view !== "detail") return named;
+      return { view: startView() };
+    }
+    function leaveEvent() {
+      const target = calendarTarget();
+      const before = window.location.hash;
+      if (target.date) setDayView(target.date, config);
+      else setView(target.view, config);
+      if (window.location.hash === before) renderView(target);
+    }
     function renderView(viewState) {
       closeEventPopover(el);
+      const found = viewState.view === "detail" ? composition?.lookup(viewState.eventId) ?? null : null;
+      if (found && config.onEventClick) {
+        const result = config.onEventClick(found.part ?? found.event, "detail");
+        if (result === false) {
+          if (!lastViewState) renderView(calendarTarget());
+          return;
+        }
+      }
       viewContainer.querySelector(".already-detail-share")?.destroy?.();
       headerContainer.querySelector(".already-header-share")?.toggleAttribute("hidden", viewState.view === "detail");
       lastViewState = viewState;
@@ -7381,6 +7409,7 @@ ${text}</tr>
           config
         );
         lastView = viewState.view;
+        lastDate = viewState.view === "day" ? viewState.date : void 0;
       }
       updateStickyOffsets(
         stickyConfig,
@@ -7412,7 +7441,17 @@ ${text}</tr>
           break;
         case "day": {
           const dayDate = viewState.date ? parseDateKey(viewState.date) : currentDate;
-          renderDayView(viewContainer, dayPlacement(), timezone, dayDate, config);
+          renderDayView(
+            viewContainer,
+            dayPlacement(),
+            timezone,
+            dayDate,
+            config,
+            (date) => {
+              lastDate = date;
+              lastViewState = { view: "day", date };
+            }
+          );
           break;
         }
         case "grid": {
@@ -7450,31 +7489,20 @@ ${text}</tr>
           break;
         }
         case "detail": {
-          const found = composition?.lookup(viewState.eventId) ?? null;
           if (found) {
             const { event, part } = found;
-            if (config.onEventClick) {
-              const result = config.onEventClick(part ?? event, "detail");
-              if (result === false) return;
-            }
             setEventMeta(event);
             selectorContainer.innerHTML = "";
-            renderDetailView(
-              viewContainer,
-              event,
-              timezone,
-              () => {
-                setView(lastView || config.defaultView, config);
-              },
-              config,
-              { focusPartId: part?.id }
-            );
+            renderDetailView(viewContainer, event, timezone, leaveEvent, config, {
+              focusPartId: part?.id
+            });
           } else {
             renderError(
               viewContainer,
-              "Event not found.",
-              () => renderView({ view: config.defaultView }),
-              config
+              config.i18n.eventNotFound,
+              leaveEvent,
+              config,
+              config.i18n.eventNotFound
             );
           }
           return;
@@ -7487,7 +7515,7 @@ ${text}</tr>
           () => {
             showPast = !showPast;
             paginationState = { futureCount: 0, pastCount: 0 };
-            renderView(viewState);
+            renderView(lastViewState);
           },
           config
         );
@@ -7500,7 +7528,7 @@ ${text}</tr>
           hasPastEvents(),
           () => {
             showPast = true;
-            renderView(viewState);
+            renderView(lastViewState);
           },
           config
         );
@@ -7534,7 +7562,7 @@ ${text}</tr>
       renderHeader(headerContainer, calendar, config);
       const initial = getInitialView(config.defaultView, config.views, config);
       if (isMobile() && !config.initialEvent && !parseHash()) {
-        initial.view = config.mobileDefaultView;
+        initial.view = startView();
       }
       renderView(initial);
       removeHashListener = onHashChange((viewState) => {

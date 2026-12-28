@@ -140,6 +140,7 @@ Resolve a custom `onRsvp` with `{ partySize }` to confirm, or reject to show a f
 | `showPastEvents` | `'Show past events'` | Past toggle button |
 | `hidePastEvents` | `'Hide past events'` | Past toggle button |
 | `couldNotLoad` | `'Could not load events.'` | Error state |
+| `eventNotFound` | `'Event not found.'` | A link to an event that is not in the calendar |
 | `retry` | `'Retry'` | Error state button |
 | `allDay` | `'All Day'` | Day and list views |
 | `noEventsThisDay` | `'No events this day.'` | Day view empty state |

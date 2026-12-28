@@ -73,10 +73,13 @@ export function parseHash() {
 }
 
 // A browser that blocks a site's storage, or a sandboxed frame, throws on any
-// use of localStorage. The view is then not remembered.
+// use of it. The view is then not remembered.
+//
+// sessionStorage, so that a visitor's choice ends with the tab: keeping it on
+// their device for longer can need their consent.
 function readSaved(key) {
   try {
-    return localStorage.getItem(key);
+    return sessionStorage.getItem(key);
   } catch {
     return null;
   }
@@ -84,15 +87,27 @@ function readSaved(key) {
 
 function save(key, value) {
   try {
-    localStorage.setItem(key, value);
+    sessionStorage.setItem(key, value);
   } catch {
     // Not remembered.
   }
 }
 
-/** Determine the initial view from config, URL, or localStorage. */
+// Versions before 0.16.0 kept the view in localStorage, which never expires.
+function forgetOldSaved(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage is blocked, so an old entry cannot be reached.
+  }
+}
+
+/** Determine the initial view from config, URL, or sessionStorage. */
 export function getInitialView(defaultView, enabledViews, config) {
-  // Priority: initialEvent > hash/path > localStorage > config default
+  const key = storageKey(config);
+  forgetOldSaved(key);
+
+  // Priority: initialEvent > hash/path > sessionStorage > config default
   if (config?.initialEvent) {
     return { view: "detail", eventId: config.initialEvent };
   }
@@ -100,7 +115,6 @@ export function getInitialView(defaultView, enabledViews, config) {
   const fromHash = parseHash();
   if (fromHash) return fromHash;
 
-  const key = storageKey(config);
   const saved = readSaved(key);
   if (saved && enabledViews.includes(saved)) {
     return { view: saved };
@@ -109,7 +123,7 @@ export function getInitialView(defaultView, enabledViews, config) {
   return { view: defaultView || "month" };
 }
 
-/** Navigate to a view by setting the URL hash and saving to localStorage. */
+/** Navigate to a view by setting the URL hash and saving to sessionStorage. */
 export function setView(view, config) {
   window.location.hash = view;
   const key = storageKey(config);

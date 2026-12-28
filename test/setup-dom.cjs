@@ -9,6 +9,7 @@ global.window = dom.window;
 global.HTMLElement = dom.window.HTMLElement;
 global.DocumentFragment = dom.window.DocumentFragment;
 global.localStorage = dom.window.localStorage;
+global.sessionStorage = dom.window.sessionStorage;
 global.navigator = dom.window.navigator;
 global.CustomEvent = dom.window.CustomEvent;
 global.Node = dom.window.Node;

@@ -177,7 +177,7 @@ Resolve a custom `onRsvp` with `{ partySize }` to confirm, or reject to show a f
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `mobileBreakpoint` | `number` | `768` | Width in pixels below which mobile behavior activates |
-| `mobileDefaultView` | `string` | `'list'` | Default view on mobile (when no hash is set) |
+| `mobileDefaultView` | `string` | `'list'` | Default view on mobile (when neither `initialEvent` nor the URL says what to open) |
 | `mobileHiddenViews` | `string[]` | `['week']` | Views hidden from the selector on mobile |
 
 ## Sticky Header
@@ -214,7 +214,7 @@ sticky: { header: false, viewSelector: true, tagFilter: false }
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `locationLinkTemplate` | `string` | `'https://maps.google.com/?q={location}'` | URL template for location links. `{location}` is replaced with the encoded location |
-| `storageKeyPrefix` | `string` | `'already'` | localStorage key prefix (set different values for multiple instances) |
+| `storageKeyPrefix` | `string` | `'already'` | sessionStorage key prefix (set different values for multiple instances) |
 | `imageExtensions` | `string[] \| null` | `['png', 'jpg', 'jpeg', 'gif', 'webp']` | Image file extensions to detect in descriptions. `null` or omitting the key also falls back to the default list |
 
 ## Link Extraction

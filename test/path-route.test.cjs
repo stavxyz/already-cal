@@ -22,6 +22,7 @@ afterEach(() => {
     inst.container.remove();
   }
   instances.length = 0;
+  sessionStorage.clear();
   delete navigator.share;
   delete navigator._lastShare;
   // replaceState, not `location.hash = ""`: the latter leaves a trailing `#`

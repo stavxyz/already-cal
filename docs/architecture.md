@@ -77,7 +77,7 @@ Composition is in `src/composite.js`: the grouping, the lookup from an id to its
    - Guards against `destroyed` flag after await (in case `destroy()` was called during load)
    - Calls `onDataLoad` with the flat data, then composes the events once via `composeEvents()` and keeps the composed result
    - Renders the sticky header (calendar name, description, subscribe button) via `renderHeader(headerContainer, ...)` after data loads
-   - Determines initial view via `getInitialView()` (priority: `initialEvent` > URL hash/path > localStorage > `defaultView`). On mobile, `mobileDefaultView` overrides when neither the hash nor the path names a route.
+   - Determines initial view via `getInitialView()` (priority: `initialEvent` > URL hash/path > sessionStorage > `defaultView`). On mobile, `mobileDefaultView` overrides when neither `initialEvent`, the hash nor the path says what to open.
    - Calls `renderView()` with the initial view state
    - Registers a `hashchange` listener via `onHashChange()`
 6. Registers event listeners: `resize` (sticky offset recalculation) and `message` (postMessage API)
@@ -103,8 +103,8 @@ Grid and list views use `getLayout(theme.layout)` from `src/layouts/registry.js`
 `src/router.js` manages view state via URL hash:
 
 - `parseHash()`: reads `#event/{id}`, `#day/{date}`, or view names from the hash, and when the hash names none of them, `/event/{id}` from the URL path (server-side routing support). The hash is read first so that a page served at an event path can still navigate away from that event. The event id is percent-decoded in both forms; a malformed escape in the hash is kept as written, and one in the path is no route. A hash built by hand is decoded the same way, so an id that itself holds a valid escape such as `%41` has to be encoded as `%2541`.
-- `getInitialView(defaultView, enabledViews, config)` — determines the first view to show. Priority: `config.initialEvent` > hash/path > localStorage > `config.defaultView`.
-- `setView(view, config)` — updates the hash and saves to localStorage with key `{storageKeyPrefix}-view`.
+- `getInitialView(defaultView, enabledViews, config)` — determines the first view to show. Priority: `config.initialEvent` > hash/path > sessionStorage > `config.defaultView`.
+- `setView(view, config)` — updates the hash and saves to sessionStorage with key `{storageKeyPrefix}-view`, so the choice ends with the tab.
 - `eventHref(entry)`: the `#event/{id}` link that opens an entry, with the id percent-encoded so a space or a non-ASCII character survives the fragment, written once here so every card, row, chip, and block agrees with `parseHash`; on a page with a `<base href>` it is the page's absolute URL with that fragment, because a relative one would resolve against the base. There, `keepEventHrefsCurrent` (`ui/event-link.js`) rewrites the widget's own link under the pointer or focus (or a host's fragment-only `#event/` link, which the base misdirects too) from the current URL just before a hover, a pointer press, focus, or a context menu reaches it, so a host's `pushState` cannot leave the status bar, a middle click, or "Copy link address" on the URL the page had at render time. A part with no id links to its parent; an entry with neither has no link.
 - `onHashChange(callback)` — registers a hashchange listener. Returns an unsubscribe function for cleanup. A change that lands back on the URL the visitor arrived on (the browser's Back through the entries the widget wrote) is read like the first load, path and all; any other change is read from the hash alone, so a hash that names no route, including the bare `#` a host's `href="#"` leaves, cannot pull the visitor back into the path's event.
 

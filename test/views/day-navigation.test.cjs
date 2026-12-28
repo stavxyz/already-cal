@@ -27,6 +27,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   window.location.hash = "";
+  sessionStorage.clear();
 });
 
 const APRIL = new Date(2026, 3, 1);

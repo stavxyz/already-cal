@@ -678,8 +678,9 @@ export function init(userConfig) {
 
     const initial = getInitialView(config.defaultView, config.views, config);
 
-    // On mobile, override to mobileDefaultView if no hash specified
-    if (isMobile() && !parseHash()) {
+    // On mobile, override to mobileDefaultView unless the host page
+    // (initialEvent) or the URL names what to open.
+    if (isMobile() && !config.initialEvent && !parseHash()) {
       initial.view = config.mobileDefaultView;
     }
 

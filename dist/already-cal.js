@@ -4436,24 +4436,31 @@ ${text}</tr>
   }
   function readSaved(key) {
     try {
-      return localStorage.getItem(key);
+      return sessionStorage.getItem(key);
     } catch {
       return null;
     }
   }
   function save(key, value) {
     try {
-      localStorage.setItem(key, value);
+      sessionStorage.setItem(key, value);
+    } catch {
+    }
+  }
+  function forgetOldSaved(key) {
+    try {
+      localStorage.removeItem(key);
     } catch {
     }
   }
   function getInitialView(defaultView, enabledViews, config) {
+    const key = storageKey(config);
+    forgetOldSaved(key);
     if (config?.initialEvent) {
       return { view: "detail", eventId: config.initialEvent };
     }
     const fromHash = parseHash();
     if (fromHash) return fromHash;
-    const key = storageKey(config);
     const saved = readSaved(key);
     if (saved && enabledViews.includes(saved)) {
       return { view: saved };
@@ -7535,7 +7542,7 @@ ${text}</tr>
       });
       removeHrefRefresh = keepEventHrefsCurrent(el);
       postReadyToParent(
-        true ? "0.15.1" : "unknown"
+        true ? "0.16.0" : "unknown"
       );
       if (window.parent !== window && document.referrer) {
         const tryAdmitInteraction = makeThrottle({

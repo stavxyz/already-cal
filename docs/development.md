@@ -23,7 +23,7 @@ src/
 ├── content-defaults.js     # CONTENT_DEFAULTS shared by the widget and the core entry
 ├── data.js                 # Data loading, format detection, event enrichment
 ├── registry.js             # Generic, type-agnostic registry (layouts, theme bundles)
-├── router.js               # Hash-based routing, localStorage view persistence
+├── router.js               # Hash-based routing, sessionStorage view persistence
 ├── theme.js                # Theme resolution, CSS custom property application
 ├── themes/
 │   └── registry.js         # Theme bundle type, validator, built-in bundles
@@ -122,7 +122,7 @@ npm run test:coverage    # run with c8 coverage report
 
 ### How tests work
 
-- `test/setup-dom.cjs` bootstraps a JSDOM environment and exposes browser globals (`document`, `window`, `HTMLElement`, `localStorage`, `navigator`, etc.)
+- `test/setup-dom.cjs` bootstraps a JSDOM environment and exposes browser globals (`document`, `window`, `HTMLElement`, `localStorage`, `sessionStorage`, `navigator`, etc.)
 - Test files `require("./setup-dom.cjs")` as their first line, then dynamically `import()` the ES module source files
 - Tests use `node:test` (`describe`, `it`, `before`, `afterEach`) and `node:assert` — no third-party test framework
 

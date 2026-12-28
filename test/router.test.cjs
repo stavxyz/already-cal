@@ -15,13 +15,18 @@ afterEach(() => {
 
 describe("without storage", () => {
   it("shows the default view and still changes view", () => {
-    const storage = Object.getOwnPropertyDescriptor(global, "localStorage");
-    Object.defineProperty(global, "localStorage", {
-      configurable: true,
-      get() {
-        throw new Error("Access is denied for this document.");
-      },
-    });
+    const names = ["localStorage", "sessionStorage"];
+    const saved = names.map((name) =>
+      Object.getOwnPropertyDescriptor(global, name),
+    );
+    for (const name of names) {
+      Object.defineProperty(global, name, {
+        configurable: true,
+        get() {
+          throw new Error("Access is denied for this document.");
+        },
+      });
+    }
     try {
       assert.deepStrictEqual(getInitialView("list", ["list"], {}), {
         view: "list",
@@ -29,8 +34,59 @@ describe("without storage", () => {
       setView("grid", {});
       assert.strictEqual(window.location.hash, "#grid");
     } finally {
-      Object.defineProperty(global, "localStorage", storage);
+      names.forEach((name, i) => {
+        Object.defineProperty(global, name, saved[i]);
+      });
     }
+  });
+});
+
+describe("the remembered view", () => {
+  const views = ["month", "grid", "list"];
+  const clearHash = () =>
+    window.history.replaceState({}, "", window.location.pathname);
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it("lasts for the tab and leaves nothing in localStorage", () => {
+    setView("grid", {});
+    clearHash();
+    assert.deepStrictEqual(getInitialView("month", views, {}), {
+      view: "grid",
+    });
+    assert.strictEqual(localStorage.length, 0);
+
+    // A new tab starts with an empty sessionStorage.
+    sessionStorage.clear();
+    assert.deepStrictEqual(getInitialView("month", views, {}), {
+      view: "month",
+    });
+  });
+
+  it("is kept apart for each storageKeyPrefix", () => {
+    setView("grid", { storageKeyPrefix: "a" });
+    clearHash();
+    assert.strictEqual(
+      getInitialView("month", views, { storageKeyPrefix: "b" }).view,
+      "month",
+    );
+  });
+
+  it("ignores and deletes a view an older version left in localStorage", () => {
+    localStorage.setItem("already-view", "list");
+    localStorage.setItem("host-page-setting", "kept");
+    assert.strictEqual(getInitialView("month", views, {}).view, "month");
+    assert.strictEqual(localStorage.getItem("already-view"), null);
+    assert.strictEqual(localStorage.getItem("host-page-setting"), "kept");
+  });
+
+  it("deletes the old entry when the URL names the view", () => {
+    localStorage.setItem("already-view", "list");
+    window.location.hash = "grid";
+    assert.strictEqual(getInitialView("month", views, {}).view, "grid");
+    assert.strictEqual(localStorage.getItem("already-view"), null);
   });
 });
 

@@ -28,7 +28,7 @@ afterEach(() => {
     el.remove();
   }
   window.location.hash = "";
-  localStorage.clear();
+  sessionStorage.clear();
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 10));

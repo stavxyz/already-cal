@@ -153,7 +153,7 @@ describe("event data of the wrong type", () => {
       ]) {
         const el = document.createElement("div");
         document.body.replaceChildren(el);
-        localStorage.clear();
+        sessionStorage.clear();
         init({
           el,
           defaultView: view,

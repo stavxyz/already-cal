@@ -145,3 +145,74 @@ describe("an event the host declines after the calendar is shown", () => {
     assert.strictEqual(container.querySelector(".already-list"), null);
   });
 });
+
+describe("the view that Back and Retry return to", () => {
+  const WIDE = 1200;
+  const NARROW = 400;
+  const open = async (url, extra, size) => {
+    window.innerWidth = size;
+    window.history.replaceState({}, "", url);
+    const changes = [];
+    const container = mount({
+      ...extra,
+      onViewChange: (view, from) => changes.push([from, view]),
+    });
+    return { container, changes };
+  };
+  const LEAVE = ".already-detail-back, .already-error-retry";
+  const leave = async (container) => {
+    await until(() => container.querySelector(LEAVE), "the event");
+    container.querySelector(LEAVE).click();
+    await until(() => container.querySelector(LEAVE) === null, "the calendar");
+    // One more task, so that a second render would be seen.
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  afterEach(() => {
+    window.innerWidth = NARROW;
+  });
+
+  for (const id of ["e1", "gone"]) {
+    it(`is the saved view on a wide screen (${id})`, async () => {
+      sessionStorage.setItem("already-view", "grid");
+      const { container, changes } = await open(`/#event/${id}`, {}, WIDE);
+      await leave(container);
+      assert.ok(container.querySelector(".already-grid"));
+      assert.strictEqual(window.location.hash, "#grid");
+      assert.strictEqual(sessionStorage.getItem("already-view"), "grid");
+      assert.deepStrictEqual(changes, [[null, "grid"]]);
+    });
+
+    it(`is the view the visitor came from (${id})`, async () => {
+      const { container, changes } = await open("/#grid", {}, WIDE);
+      await until(() => container.querySelector(".already-grid"), "grid");
+      window.location.hash = `#event/${id}`;
+      await leave(container);
+      assert.ok(container.querySelector(".already-grid"));
+      assert.strictEqual(window.location.hash, "#grid");
+      assert.deepStrictEqual(changes, [[null, "grid"]]);
+    });
+
+    it(`is the day the visitor came from (${id})`, async () => {
+      const { container } = await open("/#day/2099-06-15", {}, WIDE);
+      await until(() => container.querySelector(".already-day"), "the day");
+      window.location.hash = `#event/${id}`;
+      await leave(container);
+      assert.strictEqual(window.location.hash, "#day/2099-06-15");
+      assert.match(container.textContent, /June 15, 2099/);
+    });
+
+    it(`is the view in the hash that initialEvent hid (${id})`, async () => {
+      const { container } = await open("/#month", { initialEvent: id }, NARROW);
+      await leave(container);
+      assert.ok(container.querySelector(".already-month"));
+      assert.strictEqual(window.location.hash, "#month");
+    });
+  }
+
+  it("is the month view when defaultView is empty", async () => {
+    const { container } = await open("/#event/e1", { defaultView: null }, WIDE);
+    await leave(container);
+    assert.ok(container.querySelector(".already-month"));
+    assert.strictEqual(window.location.hash, "#month");
+  });
+});

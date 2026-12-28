@@ -6,6 +6,8 @@ import {
   getInitialView,
   onHashChange,
   parseHash,
+  savedOrDefaultView,
+  setDayView,
   setView,
   VALID_VIEWS,
 } from "./router.js";
@@ -322,6 +324,7 @@ export function init(userConfig) {
   let showPast = config.showPastEvents;
   const currentDate = new Date();
   let lastView = null;
+  let lastDate; // the day lastView showed, when its route named one
   let lastViewState = null;
   // Single seam for share targets: returns the live view today; a future
   // date-window feature adds `date` here without touching call sites.
@@ -334,7 +337,9 @@ export function init(userConfig) {
 
   const isMobile = () => window.innerWidth < config.mobileBreakpoint;
   const startView = () =>
-    isMobile() ? config.mobileDefaultView : config.defaultView;
+    isMobile()
+      ? config.mobileDefaultView
+      : savedOrDefaultView(config.defaultView, config.views, config);
 
   // OG meta tag management
   let originalMeta = null;
@@ -451,6 +456,22 @@ export function init(userConfig) {
     };
   }
 
+  // Back, and Retry when an event is not found: return to the calendar as the
+  // visitor last had it, or else to what the page would have opened on.
+  function leaveEvent() {
+    const named = parseHash();
+    let target = { view: startView() };
+    if (lastView) target = { view: lastView, date: lastDate };
+    else if (named && named.view !== "detail") target = named;
+
+    const before = window.location.hash;
+    if (target.date) setDayView(target.date, config);
+    else setView(target.view, config);
+    // An event that initialEvent opened leaves the hash alone, so the hash can
+    // already name the target. Setting it again fires no hashchange.
+    if (window.location.hash === before) renderView(target);
+  }
+
   function renderView(viewState) {
     // A re-render destroys the chip the pointer is sitting on, so no further
     // pointer event ever fires on it and an open card would hang there
@@ -506,6 +527,7 @@ export function init(userConfig) {
         config,
       );
       lastView = viewState.view;
+      lastDate = viewState.date;
     }
 
     updateStickyOffsets(
@@ -604,27 +626,14 @@ export function init(userConfig) {
           }
           setEventMeta(event);
           selectorContainer.innerHTML = "";
-          renderDetailView(
-            viewContainer,
-            event,
-            timezone,
-            () => {
-              const view = lastView || startView();
-              // An event that initialEvent opened leaves the hash alone, so
-              // the hash can already name the view to go back to. Setting it
-              // again fires no hashchange, and nothing would render.
-              const unchanged = window.location.hash === `#${view}`;
-              setView(view, config);
-              if (unchanged) renderView({ view });
-            },
-            config,
-            { focusPartId: part?.id },
-          );
+          renderDetailView(viewContainer, event, timezone, leaveEvent, config, {
+            focusPartId: part?.id,
+          });
         } else {
           renderError(
             viewContainer,
             config.i18n.eventNotFound,
-            () => renderView({ view: startView() }),
+            leaveEvent,
             config,
             config.i18n.eventNotFound,
           );
@@ -700,7 +709,7 @@ export function init(userConfig) {
     // On mobile, override to mobileDefaultView unless the host page
     // (initialEvent) or the URL names what to open.
     if (isMobile() && !config.initialEvent && !parseHash()) {
-      initial.view = config.mobileDefaultView;
+      initial.view = startView();
     }
 
     renderView(initial);

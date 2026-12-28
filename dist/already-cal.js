@@ -4453,19 +4453,19 @@ ${text}</tr>
     } catch {
     }
   }
+  function savedOrDefaultView(defaultView, enabledViews, config) {
+    const saved = readSaved(storageKey(config));
+    if (saved && enabledViews.includes(saved)) return saved;
+    return defaultView || "month";
+  }
   function getInitialView(defaultView, enabledViews, config) {
-    const key = storageKey(config);
-    forgetOldSaved(key);
+    forgetOldSaved(storageKey(config));
     if (config?.initialEvent) {
       return { view: "detail", eventId: config.initialEvent };
     }
     const fromHash = parseHash();
     if (fromHash) return fromHash;
-    const saved = readSaved(key);
-    if (saved && enabledViews.includes(saved)) {
-      return { view: saved };
-    }
-    return { view: defaultView || "month" };
+    return { view: savedOrDefaultView(defaultView, enabledViews, config) };
   }
   function setView(view, config) {
     window.location.hash = view;
@@ -7253,6 +7253,7 @@ ${text}</tr>
     let showPast = config.showPastEvents;
     const currentDate = /* @__PURE__ */ new Date();
     let lastView = null;
+    let lastDate;
     let lastViewState = null;
     config.getShareState = () => ({ view: lastView });
     let paginationState = { futureCount: 0, pastCount: 0 };
@@ -7261,7 +7262,7 @@ ${text}</tr>
       if (lastViewState) renderView(lastViewState);
     }, config);
     const isMobile = () => window.innerWidth < config.mobileBreakpoint;
-    const startView = () => isMobile() ? config.mobileDefaultView : config.defaultView;
+    const startView = () => isMobile() ? config.mobileDefaultView : savedOrDefaultView(config.defaultView, config.views, config);
     let originalMeta = null;
     function captureOriginalMeta() {
       originalMeta = {};
@@ -7351,6 +7352,16 @@ ${text}</tr>
         }
       };
     }
+    function leaveEvent() {
+      const named = parseHash();
+      let target = { view: startView() };
+      if (lastView) target = { view: lastView, date: lastDate };
+      else if (named && named.view !== "detail") target = named;
+      const before = window.location.hash;
+      if (target.date) setDayView(target.date, config);
+      else setView(target.view, config);
+      if (window.location.hash === before) renderView(target);
+    }
     function renderView(viewState) {
       closeEventPopover(el);
       viewContainer.querySelector(".already-detail-share")?.destroy?.();
@@ -7384,6 +7395,7 @@ ${text}</tr>
           config
         );
         lastView = viewState.view;
+        lastDate = viewState.date;
       }
       updateStickyOffsets(
         stickyConfig,
@@ -7466,24 +7478,14 @@ ${text}</tr>
             }
             setEventMeta(event);
             selectorContainer.innerHTML = "";
-            renderDetailView(
-              viewContainer,
-              event,
-              timezone,
-              () => {
-                const view = lastView || startView();
-                const unchanged = window.location.hash === `#${view}`;
-                setView(view, config);
-                if (unchanged) renderView({ view });
-              },
-              config,
-              { focusPartId: part?.id }
-            );
+            renderDetailView(viewContainer, event, timezone, leaveEvent, config, {
+              focusPartId: part?.id
+            });
           } else {
             renderError(
               viewContainer,
               config.i18n.eventNotFound,
-              () => renderView({ view: startView() }),
+              leaveEvent,
               config,
               config.i18n.eventNotFound
             );
@@ -7545,7 +7547,7 @@ ${text}</tr>
       renderHeader(headerContainer, calendar, config);
       const initial = getInitialView(config.defaultView, config.views, config);
       if (isMobile() && !config.initialEvent && !parseHash()) {
-        initial.view = config.mobileDefaultView;
+        initial.view = startView();
       }
       renderView(initial);
       removeHashListener = onHashChange((viewState) => {
